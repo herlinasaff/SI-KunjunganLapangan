@@ -459,6 +459,12 @@ body {
   color: var(--sambang-blue-dark);
 }
 
+.badge-dijadwalkan {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.badge-dalam_perjalanan,
 .badge-dalam-perjalanan,
 .badge-otw {
   background: var(--sambang-orange-light);

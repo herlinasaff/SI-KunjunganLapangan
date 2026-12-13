@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import api from '../services/api'
 import SambangLogo from '../components/SambangLogo'
 import '../styles/Sambang.css'
@@ -13,6 +13,8 @@ function Login() {
   const [loading, setLoading] = useState(false)
 
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const sessionExpired = searchParams.get('expired') === '1'
 
   const handleLogin = async (e) => {
     e.preventDefault()
@@ -262,6 +264,12 @@ function Login() {
                 </button>
               </div>
             </div>
+
+            {sessionExpired && !error && (
+              <p className="login-error" role="alert">
+                Sesi Anda telah berakhir. Silakan masuk kembali untuk melanjutkan.
+              </p>
+            )}
 
             {error && (
               <p className="login-error" role="alert">

@@ -27,6 +27,12 @@ enum StatusKirim {
   gagal
 }
 
+enum TingkatUrgensi {
+  rendah
+  sedang
+  tinggi
+}
+
 model User {
   id          Int      @id @default(autoincrement())
   nama        String
@@ -79,12 +85,13 @@ model PetugasKualifikasi {
 }
 
 model JenisLayanan {
-  id              Int     @id @default(autoincrement())
-  namaLayanan     String  @map("nama_layanan")
-  estimasiDurasi  Int     @map("estimasi_durasi")
-  bobotWaktu      Decimal @default(0.5) @map("bobot_waktu") @db.Decimal(3, 2)
-  bobotLokasi     Decimal @default(0.5) @map("bobot_lokasi") @db.Decimal(3, 2)
-  kualifikasiId   Int     @map("kualifikasi_id")
+  id                Int     @id @default(autoincrement())
+  namaLayanan       String  @map("nama_layanan")
+  estimasiDurasi    Int     @map("estimasi_durasi")
+  bobotWaktu        Decimal @default(0.5) @map("bobot_waktu") @db.Decimal(3, 2)
+  bobotLokasi       Decimal @default(0.5) @map("bobot_lokasi") @db.Decimal(3, 2)
+  kualifikasiId     Int     @map("kualifikasi_id")
+  templateChecklist Json?   @map("template_checklist")
 
   kualifikasi Kualifikasi @relation(fields: [kualifikasiId], references: [id])
   kunjunganList Kunjungan[]
@@ -112,6 +119,9 @@ model Kunjungan {
   petugasId       Int?            @map("petugas_id")
   jenisLayananId  Int             @map("jenis_layanan_id")
   jadwalMulai     DateTime        @map("jadwal_mulai")
+  tingkatUrgensi  TingkatUrgensi  @default(sedang) @map("tingkat_urgensi")
+  catatan         String?
+  hasilChecklist  Json?           @map("hasil_checklist")
   skorPrioritas   Decimal?        @map("skor_prioritas") @db.Decimal(5, 2)
   status          StatusKunjungan @default(menunggu)
   alasanGagal     String?         @map("alasan_gagal")
@@ -133,11 +143,12 @@ model Notifikasi {
   kunjunganId      Int         @map("kunjungan_id")
   jenisNotifikasi  String      @map("jenis_notifikasi")
   pesan            String
+  dibaca           Boolean     @default(false)
   statusKirim      StatusKirim @default(terkirim) @map("status_kirim")
   createdAt        DateTime    @default(now()) @map("created_at")
 
-  user      User?     @relation(fields: [userId], references: [id])
-  kunjungan Kunjungan @relation(fields: [kunjunganId], references: [id])
+  user      User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  kunjungan Kunjungan @relation(fields: [kunjunganId], references: [id], onDelete: Cascade)
 
   @@map("notifikasi")
 }

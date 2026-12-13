@@ -1,6 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, Link, useLocation } from 'react-router-dom'
 import SambangLogo from './SambangLogo'
+import {
+  getNotifikasi,
+  tandaiNotifikasiDibaca,
+  tandaiSemuaNotifikasiDibaca,
+} from '../services/notifikasiService'
+import { createAuthSocket } from '../services/socket'
+import { formatTanggalJam, getNotifikasiStyle } from '../utils/kunjunganHelper'
 import './Navbar.css'
 
 function Navbar({ onOpenSearch }) {
@@ -9,6 +16,53 @@ function Navbar({ onOpenSearch }) {
   const user = JSON.parse(localStorage.getItem('user') || 'null')
   const [showMasterDropdown, setShowMasterDropdown] = useState(false)
   const [showUserDropdown, setShowUserDropdown] = useState(false)
+  const [showNotifDropdown, setShowNotifDropdown] = useState(false)
+
+  const [notifItems, setNotifItems] = useState([])
+  const [unreadCount, setUnreadCount] = useState(0)
+  const [markingAll, setMarkingAll] = useState(false)
+
+  const muatNotifikasi = async () => {
+    const token = localStorage.getItem('token')
+    if (!token) return
+    try {
+      const res = await getNotifikasi(15)
+      setNotifItems(res?.items || [])
+      setUnreadCount(res?.unreadCount || 0)
+    } catch {
+      // Abaikan kegagalan polling latar belakang agar tidak mengganggu navigasi
+    }
+  }
+
+  useEffect(() => {
+    const token = localStorage.getItem('token')
+    if (!token) return undefined
+
+    let aktif = true
+    const ambilNotif = async () => {
+      try {
+        const res = await getNotifikasi(15)
+        if (!aktif) return
+        setNotifItems(res?.items || [])
+        setUnreadCount(res?.unreadCount || 0)
+      } catch {
+        // Abaikan error polling
+      }
+    }
+
+    ambilNotif()
+    const socket = createAuthSocket()
+    socket.on('notifikasi:baru', () => {
+      if (aktif) ambilNotif()
+    })
+
+    const intervalId = setInterval(ambilNotif, 30000)
+    return () => {
+      aktif = false
+      clearInterval(intervalId)
+      socket.disconnect()
+    }
+  }, [location.pathname])
 
   const handleLogout = () => {
     localStorage.removeItem('token')
@@ -16,9 +70,58 @@ function Navbar({ onOpenSearch }) {
     navigate('/')
   }
 
-  const role = user?.role || 'admin'
-  const nama = user?.nama || (role === 'admin' ? 'Siti Rahayu' : 'Andi Pratama')
-  const roleLabel = role === 'admin' ? 'Administrator' : 'Petugas'
+  const handleSearchClick = () => {
+    if (typeof onOpenSearch === 'function') {
+      onOpenSearch()
+      return
+    }
+    navigate('/kunjungan', { state: { focusSearch: true } })
+  }
+
+  const handleToggleNotif = () => {
+    const nextOpen = !showNotifDropdown
+    setShowNotifDropdown(nextOpen)
+    setShowUserDropdown(false)
+    setShowMasterDropdown(false)
+    if (nextOpen) {
+      muatNotifikasi()
+    }
+  }
+
+  const handleClickNotifItem = async (item) => {
+    setShowNotifDropdown(false)
+    if (!item.dibaca) {
+      try {
+        await tandaiNotifikasiDibaca(item.id)
+        setNotifItems((prev) => prev.map((n) => (n.id === item.id ? { ...n, dibaca: true } : n)))
+        setUnreadCount((prev) => Math.max(0, prev - 1))
+      } catch {
+        // Tetap navigasi meski gagal update status baca
+      }
+    }
+    if (item.kunjunganId) {
+      navigate('/kunjungan', {
+        state: { openKunjunganId: item.kunjunganId, notifId: item.id },
+      })
+    }
+  }
+
+  const handleTandaiSemuaDibaca = async () => {
+    setMarkingAll(true)
+    try {
+      await tandaiSemuaNotifikasiDibaca()
+      setNotifItems((prev) => prev.map((n) => ({ ...n, dibaca: true })))
+      setUnreadCount(0)
+    } catch {
+      // Abaikan
+    } finally {
+      setMarkingAll(false)
+    }
+  }
+
+  const role = user?.role || 'petugas'
+  const nama = user?.nama || 'Pengguna'
+  const roleLabel = role === 'admin' ? 'Administrator' : role === 'petugas' ? 'Petugas' : 'Klien'
 
   return (
     <>
@@ -50,18 +153,24 @@ function Navbar({ onOpenSearch }) {
               Daftar Kunjungan
             </Link>
 
-            <Link
-              to="/klien"
-              className={`nav-item ${location.pathname === '/klien' ? 'active' : ''}`}
-            >
-              Kelola Klien
-            </Link>
+            {role === 'admin' && (
+              <Link
+                to="/klien"
+                className={`nav-item ${location.pathname === '/klien' ? 'active' : ''}`}
+              >
+                Kelola Klien
+              </Link>
+            )}
 
             {role === 'admin' && (
               <div className="nav-dropdown-wrap">
                 <button
                   type="button"
-                  onClick={() => setShowMasterDropdown((prev) => !prev)}
+                  onClick={() => {
+                    setShowMasterDropdown((prev) => !prev)
+                    setShowNotifDropdown(false)
+                    setShowUserDropdown(false)
+                  }}
                   className={`nav-item dropdown-btn ${
                     ['/jenis-layanan', '/kualifikasi', '/petugas'].includes(location.pathname) ? 'active' : ''
                   }`}
@@ -93,10 +202,10 @@ function Navbar({ onOpenSearch }) {
           <div className="navbar-right-items">
             <button
               type="button"
-              onClick={onOpenSearch}
+              onClick={handleSearchClick}
               className="nav-icon-btn"
               title="Cari kunjungan..."
-              aria-label="Cari"
+              aria-label="Cari kunjungan"
             >
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="11" cy="11" r="8" />
@@ -104,25 +213,97 @@ function Navbar({ onOpenSearch }) {
               </svg>
             </button>
 
-            <button
-              type="button"
-              className="nav-icon-btn with-badge"
-              title="Notifikasi"
-              aria-label="Notifikasi"
-            >
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
-                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-              </svg>
-              <span className="nav-notif-dot" />
-            </button>
+            <div className="nav-user-profile-wrap">
+              <button
+                type="button"
+                onClick={handleToggleNotif}
+                className="nav-icon-btn"
+                title={unreadCount > 0 ? `${unreadCount} notifikasi belum dibaca` : 'Notifikasi'}
+                aria-label="Notifikasi"
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                  <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                </svg>
+                {unreadCount > 0 && (
+                  <span className="nav-notif-count">
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {showNotifDropdown && (
+                <div className="nav-user-dropdown nav-notif-dropdown" onMouseLeave={() => setShowNotifDropdown(false)}>
+                  <div className="nav-notif-header">
+                    <div>
+                      <strong>Notifikasi</strong>
+                      <span>
+                        {unreadCount > 0 ? `${unreadCount} belum dibaca` : 'Semua sudah dibaca'}
+                      </span>
+                    </div>
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleTandaiSemuaDibaca}
+                        disabled={markingAll}
+                        className="nav-notif-mark-all"
+                      >
+                        {markingAll ? '...' : 'Tandai dibaca'}
+                      </button>
+                    )}
+                  </div>
+                  <hr className="dropdown-divider" />
+
+                  <div className="nav-notif-list">
+                    {notifItems.length === 0 ? (
+                      <p className="nav-notif-empty">Belum ada notifikasi saat ini.</p>
+                    ) : (
+                      notifItems.map((item) => {
+                        const style = getNotifikasiStyle(item.jenisNotifikasi)
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => handleClickNotifItem(item)}
+                            className={`nav-notif-item ${item.dibaca ? '' : 'unread'}`}
+                          >
+                            <span className={`nav-notif-indicator ${style.dotCls}`} />
+                            <div className="nav-notif-body">
+                              <div className="nav-notif-meta-row">
+                                <span className="nav-notif-tag">{style.label}</span>
+                                {!item.dibaca && <span className="nav-notif-unread-pill">Baru</span>}
+                              </div>
+                              <p className="nav-notif-msg">{item.pesan}</p>
+                              <span className="nav-notif-time">{formatTanggalJam(item.createdAt)}</span>
+                            </div>
+                          </button>
+                        )
+                      })
+                    )}
+                  </div>
+
+                  <hr className="dropdown-divider" />
+                  <Link
+                    to="/kunjungan"
+                    onClick={() => setShowNotifDropdown(false)}
+                    className="dropdown-item"
+                  >
+                    Lihat Semua Kunjungan
+                  </Link>
+                </div>
+              )}
+            </div>
 
             {/* User Profile Pill */}
             <div className="nav-user-profile-wrap">
               <button
                 type="button"
                 className="nav-user-pill"
-                onClick={() => setShowUserDropdown((prev) => !prev)}
+                onClick={() => {
+                  setShowUserDropdown((prev) => !prev)
+                  setShowNotifDropdown(false)
+                  setShowMasterDropdown(false)
+                }}
               >
                 <div className="nav-avatar">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -143,7 +324,7 @@ function Navbar({ onOpenSearch }) {
                 <div className="nav-user-dropdown" onMouseLeave={() => setShowUserDropdown(false)}>
                   <div className="dropdown-user-header">
                     <strong>{nama}</strong>
-                    <span>{user?.email || `${nama.toLowerCase().replace(' ', '.')}@ruteku.id`}</span>
+                    <span>{user?.email || '-'}</span>
                   </div>
                   <hr className="dropdown-divider" />
                   <Link to="/cek-status" className="dropdown-item">
@@ -159,7 +340,7 @@ function Navbar({ onOpenSearch }) {
         </div>
       </header>
 
-      {/* Mobile Bottom Navigation Bar (for Petugas or Mobile Responsive - Mockup Page 14) */}
+      {/* Mobile Bottom Navigation Bar */}
       <nav className="sambang-bottom-bar">
         <Link
           to="/dashboard"
@@ -180,18 +361,29 @@ function Navbar({ onOpenSearch }) {
             <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
             <rect x="8" y="2" width="8" height="4" rx="1" ry="1" />
           </svg>
-          <span>Tugas Saya</span>
+          <span>{role === 'admin' ? 'Kunjungan' : 'Tugas Saya'}</span>
         </Link>
 
         <Link
-          to="/cek-status"
-          className={`bottom-bar-item ${location.pathname === '/cek-status' ? 'active' : ''}`}
+          to={role === 'admin' ? '/klien' : '/cek-status'}
+          className={`bottom-bar-item ${
+            location.pathname === (role === 'admin' ? '/klien' : '/cek-status') ? 'active' : ''
+          }`}
         >
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="10" />
-            <polyline points="12 6 12 12 16 14" />
+            {role === 'admin' ? (
+              <>
+                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+              </>
+            ) : (
+              <>
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </>
+            )}
           </svg>
-          <span>Riwayat</span>
+          <span>{role === 'admin' ? 'Klien' : 'Cek Tiket'}</span>
         </Link>
       </nav>
     </>

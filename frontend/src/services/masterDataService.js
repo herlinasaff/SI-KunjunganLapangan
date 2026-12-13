@@ -9,13 +9,6 @@ export const getAllKlien = async () => {
   return response.data
 }
 
-const getHeaderWithJson = () => ({
-  headers: {
-    Authorization: `Bearer ${localStorage.getItem('token')}`,
-    'Content-Type': 'application/json'
-  }
-})
-
 export const createKlien = async (data) => {
   const response = await api.post('/klien', data, getHeader())
   return response.data
@@ -93,5 +86,10 @@ export const deleteKualifikasi = async (id) => {
 
 export const updatePetugasProfil = async (id, data) => {
   const response = await api.put(`/petugas/${id}`, data, getHeader())
+  return response.data
+}
+
+export const updateLokasiPetugasSaya = async (latitude, longitude) => {
+  const response = await api.patch('/petugas/me/lokasi', { latitude, longitude }, getHeader())
   return response.data
 }

@@ -6,8 +6,7 @@ import {
   createPetugasProfil,
   updatePetugasProfil,
   deletePetugasProfil,
-  registerUser,
-  getAllKualifikasi
+  getAllKualifikasi,
 } from '../services/masterDataService'
 import '../styles/Sambang.css'
 
@@ -23,27 +22,50 @@ function KelolaPetugas() {
   const [password, setPassword] = useState('')
   const [noTelepon, setNoTelepon] = useState('')
   const [areaKerja, setAreaKerja] = useState('')
+  const [latitude, setLatitude] = useState('')
+  const [longitude, setLongitude] = useState('')
+  const [loadingGps, setLoadingGps] = useState(false)
   const [kualifikasiTerpilih, setKualifikasiTerpilih] = useState([])
 
   const [editId, setEditId] = useState(null)
 
-  const ambilData = async () => {
+  const muatUlangData = async () => {
     try {
+      setError('')
       const [petugas, kualifikasi] = await Promise.all([
         getAllPetugas(),
-        getAllKualifikasi()
+        getAllKualifikasi(),
       ])
       setList(petugas || [])
       setKualifikasiList(kualifikasi || [])
-    } catch (err) {
-      setError('Gagal mengambil data')
+    } catch {
+      setError('Gagal mengambil data petugas')
     } finally {
       setLoading(false)
     }
   }
 
   useEffect(() => {
-    ambilData()
+    let aktif = true
+    const muatAwal = async () => {
+      try {
+        const [petugas, kualifikasi] = await Promise.all([
+          getAllPetugas(),
+          getAllKualifikasi(),
+        ])
+        if (!aktif) return
+        setList(petugas || [])
+        setKualifikasiList(kualifikasi || [])
+      } catch {
+        if (aktif) setError('Gagal mengambil data petugas')
+      } finally {
+        if (aktif) setLoading(false)
+      }
+    }
+    muatAwal()
+    return () => {
+      aktif = false
+    }
   }, [])
 
   const resetForm = () => {
@@ -53,6 +75,8 @@ function KelolaPetugas() {
     setPassword('')
     setNoTelepon('')
     setAreaKerja('')
+    setLatitude('')
+    setLongitude('')
     setKualifikasiTerpilih([])
   }
 
@@ -64,42 +88,77 @@ function KelolaPetugas() {
 
   const handleEditClick = (item) => {
     setEditId(item.id)
+    setNama(item.user?.nama || '')
+    setNoTelepon(item.user?.noTelepon || '')
     setAreaKerja(item.areaKerja || '')
+    setLatitude(item.latitude !== null && item.latitude !== undefined ? String(item.latitude) : '')
+    setLongitude(item.longitude !== null && item.longitude !== undefined ? String(item.longitude) : '')
     setKualifikasiTerpilih(item.kualifikasiList?.map((kl) => kl.kualifikasiId) || [])
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
+  const handleAmbilGps = () => {
+    if (!navigator.geolocation) {
+      setError('Browser Anda tidak mendukung pengambilan lokasi GPS.')
+      return
+    }
+    setError('')
+    setLoadingGps(true)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLatitude(pos.coords.latitude.toFixed(6))
+        setLongitude(pos.coords.longitude.toFixed(6))
+        setLoadingGps(false)
+      },
+      () => {
+        setError('Gagal mengambil lokasi GPS. Pastikan izin lokasi aktif atau isi koordinat secara manual.')
+        setLoadingGps(false)
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    )
+  }
+
   const handleSubmit = async (e) => {
     e.preventDefault()
-    setSubmitting(true)
     setError('')
 
+    const latTerisi = String(latitude).trim() !== ''
+    const lonTerisi = String(longitude).trim() !== ''
+    if (latTerisi !== lonTerisi) {
+      setError('Latitude dan longitude harus diisi bersamaan (atau kosongkan keduanya).')
+      return
+    }
+
+    const koordPayload = {
+      latitude: latTerisi ? Number(latitude) : null,
+      longitude: lonTerisi ? Number(longitude) : null,
+    }
+
+    setSubmitting(true)
     try {
       if (editId) {
-        // Mode edit: cuma area kerja & kualifikasi
         await updatePetugasProfil(editId, {
+          nama,
+          noTelepon,
           areaKerja,
-          kualifikasiIds: kualifikasiTerpilih
+          ...koordPayload,
+          kualifikasiIds: kualifikasiTerpilih,
         })
       } else {
-        // Mode tambah baru: buat akun user dulu, baru profil petugas
-        const user = await registerUser({
+        // Pembuatan atomik: akun User + PetugasProfil + kualifikasi dalam 1 transaksi di backend
+        await createPetugasProfil({
           nama,
           email,
           password,
-          role: 'petugas',
-          noTelepon
-        })
-
-        await createPetugasProfil({
-          userId: user.id,
+          noTelepon,
           areaKerja,
-          kualifikasiIds: kualifikasiTerpilih
+          ...koordPayload,
+          kualifikasiIds: kualifikasiTerpilih,
         })
       }
 
       resetForm()
-      ambilData()
+      await muatUlangData()
     } catch (err) {
       setError(err.response?.data?.pesan || 'Gagal menyimpan data petugas')
     } finally {
@@ -108,13 +167,13 @@ function KelolaPetugas() {
   }
 
   const handleDelete = async (id) => {
-    if (!confirm('Yakin ingin menghapus petugas ini? (akun user tidak akan ikut terhapus)')) return
+    if (!confirm('Yakin ingin menghapus profil petugas ini?')) return
 
     try {
       await deletePetugasProfil(id)
-      ambilData()
+      await muatUlangData()
     } catch (err) {
-      alert(err.response?.data?.pesan || 'Gagal menghapus (kemungkinan masih memiliki kunjungan terkait)')
+      alert(err.response?.data?.pesan || 'Gagal menghapus profil petugas.')
     }
   }
 
@@ -140,74 +199,120 @@ function KelolaPetugas() {
         {/* Form Card */}
         <form onSubmit={handleSubmit} className="sambang-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
           <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 750, color: 'var(--sambang-navy)' }}>
-            {editId ? 'Edit Petugas (Area Kerja & Kualifikasi)' : 'Tambah Petugas Baru'}
+            {editId ? 'Edit Data Petugas' : 'Tambah Petugas Baru'}
           </h2>
 
-          {!editId && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
-              <div className="sambang-field">
-                <label>Nama Petugas *</label>
-                <div className="sambang-field-wrap">
-                  <input
-                    type="text"
-                    placeholder="Contoh: Andi Pratama"
-                    value={nama}
-                    onChange={(e) => setNama(e.target.value)}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="sambang-field">
-                <label>Email *</label>
-                <div className="sambang-field-wrap">
-                  <input
-                    type="email"
-                    placeholder="nama@ruteku.id"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="sambang-field">
-                <label>Kata Sandi *</label>
-                <div className="sambang-field-wrap">
-                  <input
-                    type="password"
-                    placeholder="Masukkan kata sandi"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="sambang-field">
-                <label>Nomor Telepon *</label>
-                <div className="sambang-field-wrap">
-                  <input
-                    type="text"
-                    placeholder="081234567890"
-                    value={noTelepon}
-                    onChange={(e) => setNoTelepon(e.target.value)}
-                    required
-                  />
-                </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
+            <div className="sambang-field">
+              <label>Nama Petugas *</label>
+              <div className="sambang-field-wrap">
+                <input
+                  type="text"
+                  placeholder="Contoh: Andi Pratama"
+                  value={nama}
+                  onChange={(e) => setNama(e.target.value)}
+                  required
+                />
               </div>
             </div>
-          )}
 
-          <div className="sambang-field">
-            <label>Wilayah / Area Kerja</label>
-            <div className="sambang-field-wrap">
-              <input
-                type="text"
-                placeholder="Contoh: Bandung Tengah & Utara"
-                value={areaKerja}
-                onChange={(e) => setAreaKerja(e.target.value)}
-              />
+            {!editId && (
+              <>
+                <div className="sambang-field">
+                  <label>Email *</label>
+                  <div className="sambang-field-wrap">
+                    <input
+                      type="email"
+                      placeholder="nama@ruteku.id"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="sambang-field">
+                  <label>Kata Sandi *</label>
+                  <div className="sambang-field-wrap">
+                    <input
+                      type="password"
+                      placeholder="Masukkan kata sandi"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+
+            <div className="sambang-field">
+              <label>Nomor Telepon *</label>
+              <div className="sambang-field-wrap">
+                <input
+                  type="text"
+                  placeholder="081234567890"
+                  value={noTelepon}
+                  onChange={(e) => setNoTelepon(e.target.value)}
+                  required
+                />
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '14px', alignItems: 'end' }}>
+            <div className="sambang-field">
+              <label>Wilayah / Area Kerja</label>
+              <div className="sambang-field-wrap">
+                <input
+                  type="text"
+                  placeholder="Contoh: Purwokerto Utara"
+                  value={areaKerja}
+                  onChange={(e) => setAreaKerja(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="sambang-field">
+              <label>Latitude Basecamp (opsional)</label>
+              <div className="sambang-field-wrap">
+                <input
+                  type="number"
+                  step="any"
+                  min="-90"
+                  max="90"
+                  placeholder="Contoh: -7.4034"
+                  value={latitude}
+                  onChange={(e) => setLatitude(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="sambang-field">
+              <label>Longitude Basecamp (opsional)</label>
+              <div className="sambang-field-wrap">
+                <input
+                  type="number"
+                  step="any"
+                  min="-180"
+                  max="180"
+                  placeholder="Contoh: 109.2402"
+                  value={longitude}
+                  onChange={(e) => setLongitude(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div>
+              <button
+                type="button"
+                onClick={handleAmbilGps}
+                disabled={loadingGps}
+                className="sambang-btn sambang-btn-secondary"
+                style={{ width: '100%', minHeight: '49px' }}
+              >
+                {loadingGps ? 'Mengambil GPS...' : 'Ambil Lokasi GPS'}
+              </button>
             </div>
           </div>
 
@@ -289,13 +394,28 @@ function KelolaPetugas() {
                   <tr key={item.id}>
                     <td>{idx + 1}</td>
                     <td>
-                      <strong>{item.user?.nama || 'Petugas'}</strong>
+                      <strong>{item.user?.nama || '-'}</strong>
                       <br />
                       <span style={{ fontSize: '11px', color: 'var(--sambang-muted)' }}>
-                        {item.user?.email} · {item.user?.noTelepon || '-'}
+                        {item.user?.email || '-'} · {item.user?.noTelepon || '-'}
                       </span>
                     </td>
-                    <td>{item.areaKerja || '-'}</td>
+                    <td>
+                      <div>{item.areaKerja || '-'}</div>
+                      {item.latitude !== null && item.latitude !== undefined && item.longitude !== null && item.longitude !== undefined ? (
+                        <a
+                          href={`https://www.google.com/maps?q=${item.latitude},${item.longitude}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={{ fontSize: '11px', fontFamily: 'monospace', color: '#047857', textDecoration: 'none' }}
+                          title="Lokasi terakhir petugas di Google Maps"
+                        >
+                          {Number(item.latitude).toFixed(4)}, {Number(item.longitude).toFixed(4)}
+                        </a>
+                      ) : (
+                        <span style={{ fontSize: '11px', color: 'var(--sambang-muted)' }}>Koordinat belum diisi</span>
+                      )}
+                    </td>
                     <td>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
                         {item.kualifikasiList && item.kualifikasiList.length > 0 ? (

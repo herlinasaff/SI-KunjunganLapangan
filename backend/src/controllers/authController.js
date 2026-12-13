@@ -7,16 +7,26 @@ const register = async (req, res) => {
   try {
     const { nama, email, password, role, noTelepon } = req.body
 
+    if (!nama || !email || !password || !role) {
+      return res.status(400).json({ pesan: 'Nama, email, password, dan role wajib diisi.' })
+    }
+
+    const emailNorm = String(email).trim().toLowerCase()
+    const existing = await prisma.user.findUnique({ where: { email: emailNorm } })
+    if (existing) {
+      return res.status(409).json({ pesan: 'Email sudah terdaftar. Gunakan email lain.' })
+    }
+
     // Hash password sebelum disimpan
     const hashedPassword = await bcrypt.hash(password, 10)
 
     const user = await prisma.user.create({
       data: {
-        nama,
-        email,
+        nama: String(nama).trim(),
+        email: emailNorm,
         password: hashedPassword,
         role,
-        noTelepon
+        noTelepon: noTelepon ? String(noTelepon).trim() : null
       }
     })
 
@@ -25,6 +35,9 @@ const register = async (req, res) => {
 
     res.status(201).json(userTanpaPassword)
   } catch (error) {
+    if (error.code === 'P2002') {
+      return res.status(409).json({ pesan: 'Email sudah terdaftar.' })
+    }
     res.status(500).json({ pesan: 'Gagal mendaftar', error: error.message })
   }
 }
@@ -34,7 +47,12 @@ const login = async (req, res) => {
   try {
     const { email, password } = req.body
 
-    const user = await prisma.user.findUnique({ where: { email } })
+    if (!email || !password) {
+      return res.status(400).json({ pesan: 'Email dan password wajib diisi.' })
+    }
+
+    const emailNorm = String(email).trim().toLowerCase()
+    const user = await prisma.user.findUnique({ where: { email: emailNorm } })
 
     if (!user) {
       return res.status(404).json({ pesan: 'Email tidak ditemukan' })

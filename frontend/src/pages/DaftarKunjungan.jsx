@@ -1,17 +1,48 @@
-import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import Navbar from '../components/Navbar'
-import { getAllKunjungan, createKunjungan, updateStatusKunjungan } from '../services/kunjunganService'
+import {
+  getAllKunjungan,
+  createKunjungan,
+  updateKunjungan,
+  deleteKunjungan,
+  updateStatusKunjungan,
+  updateChecklistKunjungan,
+} from '../services/kunjunganService'
 import { getAllKlien, getAllPetugas, getAllJenisLayanan } from '../services/masterDataService'
+import { getRiwayatKunjungan } from '../services/notifikasiService'
+import { createAuthSocket } from '../services/socket'
+import {
+  getPrioritasInfo,
+  getUrgensiInfo,
+  hitungPratinjauPrioritas,
+  formatSelisihWaktu,
+} from '../utils/prioritasHelper'
+import {
+  ALASAN_GAGAL_OPSI,
+  formatStatusLabel,
+  formatRentangJam,
+  formatTanggalJam,
+  toLocalDateAndTime,
+  filterPetugasSesuaiLayanan,
+  deteksiBentrokLokal,
+  getNotifikasiStyle,
+} from '../utils/kunjunganHelper'
 import '../styles/Sambang.css'
 import './DaftarKunjungan.css'
 
 function DaftarKunjungan() {
+  const location = useLocation()
+  const searchInputRef = useRef(null)
+
+  const user = JSON.parse(localStorage.getItem('user') || 'null')
+  const isAdmin = user?.role === 'admin'
+
   const [kunjunganList, setKunjunganList] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  // Master data for filters & modal
+  // Master data for filters & modals
   const [klienList, setKlienList] = useState([])
   const [petugasList, setPetugasList] = useState([])
   const [layananList, setLayananList] = useState([])
@@ -23,27 +54,51 @@ function DaftarKunjungan() {
   const [filterPrioritas, setFilterPrioritas] = useState('')
   const [filterLayanan, setFilterLayanan] = useState('')
 
-  // Side Panel / Drawer State (Mockup 10)
+  // Side Panel / Drawer State
   const [selectedDetail, setSelectedDetail] = useState(null)
+  const [dismissedNotifKey, setDismissedNotifKey] = useState(null)
+  const [riwayatList, setRiwayatList] = useState([])
+  const [loadingRiwayat, setLoadingRiwayat] = useState(false)
+  const [riwayatRefreshKey, setRiwayatRefreshKey] = useState(0)
+  const [checklistOverride, setChecklistOverride] = useState({ visitId: null, items: [] })
+  const [savingChecklist, setSavingChecklist] = useState(false)
+  const [checklistNotice, setChecklistNotice] = useState('')
 
-  // Modal Buat Kunjungan State (Mockup 13)
+  // Modal Buat Kunjungan State
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [formKlienId, setFormKlienId] = useState('')
   const [formLayananId, setFormLayananId] = useState('')
   const [formPetugasId, setFormPetugasId] = useState('')
   const [formTanggal, setFormTanggal] = useState('')
   const [formWaktu, setFormWaktu] = useState('')
-  const [formPrioritas, setFormPrioritas] = useState('Tinggi')
+  const [formUrgensi, setFormUrgensi] = useState('sedang')
   const [formCatatan, setFormCatatan] = useState('')
+  const [createError, setCreateError] = useState('')
   const [submittingCreate, setSubmittingCreate] = useState(false)
+
+  // Modal Edit / Reschedule Kunjungan State
+  const [showEditModal, setShowEditModal] = useState(false)
+  const [editLayananId, setEditLayananId] = useState('')
+  const [editPetugasId, setEditPetugasId] = useState('')
+  const [editTanggal, setEditTanggal] = useState('')
+  const [editWaktu, setEditWaktu] = useState('')
+  const [editUrgensi, setEditUrgensi] = useState('sedang')
+  const [editCatatan, setEditCatatan] = useState('')
+  const [editError, setEditError] = useState('')
+  const [submittingEdit, setSubmittingEdit] = useState(false)
+  const [deletingVisit, setDeletingVisit] = useState(false)
 
   // Modal Status Update State
   const [showStatusModal, setShowStatusModal] = useState(false)
   const [statusToUpdate, setStatusToUpdate] = useState('')
+  const [alasanPreset, setAlasanPreset] = useState('')
+  const [alasanDetail, setAlasanDetail] = useState('')
+  const [statusError, setStatusError] = useState('')
   const [updatingStatus, setUpdatingStatus] = useState(false)
 
-  const ambilData = async () => {
+  const muatUlangData = async () => {
     try {
+      setError('')
       const [kunjungan, klien, petugas, layanan] = await Promise.all([
         getAllKunjungan(),
         getAllKlien(),
@@ -54,7 +109,7 @@ function DaftarKunjungan() {
       setKlienList(klien || [])
       setPetugasList(petugas || [])
       setLayananList(layanan || [])
-    } catch (err) {
+    } catch {
       setError('Gagal memuat data kunjungan.')
     } finally {
       setLoading(false)
@@ -62,10 +117,203 @@ function DaftarKunjungan() {
   }
 
   useEffect(() => {
-    ambilData()
+    let aktif = true
+    const muatAwal = async () => {
+      try {
+        const [kunjungan, klien, petugas, layanan] = await Promise.all([
+          getAllKunjungan(),
+          getAllKlien(),
+          getAllPetugas(),
+          getAllJenisLayanan(),
+        ])
+        if (!aktif) return
+        setKunjunganList(kunjungan || [])
+        setKlienList(klien || [])
+        setPetugasList(petugas || [])
+        setLayananList(layanan || [])
+      } catch {
+        if (aktif) setError('Gagal memuat data kunjungan.')
+      } finally {
+        if (aktif) setLoading(false)
+      }
+    }
+    muatAwal()
+
+    const socket = createAuthSocket()
+    socket.on('kunjungan:updated', () => {
+      if (!aktif) return
+      muatAwal()
+      setRiwayatRefreshKey((k) => k + 1)
+    })
+
+    return () => {
+      aktif = false
+      socket.disconnect()
+    }
   }, [])
 
-  // Calculate active filter count
+  useEffect(() => {
+    if (location.state?.focusSearch && searchInputRef.current) {
+      searchInputRef.current.focus()
+    }
+  }, [location.state])
+
+  // Sinkronkan objek selectedDetail dengan data terbaru dari kunjunganList (termasuk saat update real-time)
+  const selectedFresh = selectedDetail
+    ? kunjunganList.find((k) => k.id === selectedDetail.id) || selectedDetail
+    : null
+
+  const notifOpenKey = location.state?.openKunjunganId
+    ? `${location.state.openKunjunganId}-${location.state.notifId || ''}`
+    : null
+  const activeDetail =
+    selectedFresh ||
+    (notifOpenKey && dismissedNotifKey !== notifOpenKey
+      ? kunjunganList.find((k) => k.id === location.state.openKunjunganId) || null
+      : null)
+
+  const tutupDrawer = () => {
+    setSelectedDetail(null)
+    setChecklistNotice('')
+    if (notifOpenKey) {
+      setDismissedNotifKey(notifOpenKey)
+    }
+  }
+
+  // Derivasi daftar checklist untuk kunjungan aktif di drawer (hasil tersimpan atau template layanan)
+  const baseChecklistItems = activeDetail
+    ? Array.isArray(activeDetail.hasilChecklist) && activeDetail.hasilChecklist.length > 0
+      ? activeDetail.hasilChecklist
+      : Array.isArray(activeDetail.jenisLayanan?.templateChecklist)
+        ? activeDetail.jenisLayanan.templateChecklist.map((label) => ({
+            label: typeof label === 'string' ? label : String(label?.label || ''),
+            selesai: false,
+          }))
+        : []
+    : []
+
+  const activeChecklistItems =
+    activeDetail && checklistOverride.visitId === activeDetail.id
+      ? checklistOverride.items
+      : baseChecklistItems
+
+  const handleToggleChecklistItem = (index) => {
+    if (!activeDetail) return
+    setChecklistNotice('')
+    const updatedItems = activeChecklistItems.map((item, idx) =>
+      idx === index ? { ...item, selesai: !item.selesai } : item
+    )
+    setChecklistOverride({ visitId: activeDetail.id, items: updatedItems })
+  }
+
+  const handleSimpanChecklist = async () => {
+    if (!activeDetail) return
+    setSavingChecklist(true)
+    setChecklistNotice('')
+    try {
+      const updated = await updateChecklistKunjungan(activeDetail.id, activeChecklistItems)
+      setSelectedDetail(updated)
+      setChecklistOverride({ visitId: updated.id, items: updated.hasilChecklist || [] })
+      setChecklistNotice('Progres checklist berhasil disimpan.')
+      await muatUlangData()
+    } catch (err) {
+      alert(err.response?.data?.pesan || 'Gagal menyimpan checklist.')
+    } finally {
+      setSavingChecklist(false)
+    }
+  }
+
+  const handleExportCsv = () => {
+    const escapeCsv = (val) => {
+      const str = String(val ?? '')
+      if (/[",\n\r]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`
+      }
+      return str
+    }
+
+    const headers = [
+      'Kode Tiket',
+      'Nama Klien',
+      'No Telepon',
+      'Alamat',
+      'Jenis Layanan',
+      'Petugas',
+      'Jadwal Mulai',
+      'Status',
+      'Kategori Prioritas',
+      'Skor Prioritas',
+      'Tingkat Urgensi',
+      'Progres Checklist',
+      'Catatan',
+      'Alasan Gagal',
+    ]
+
+    const rows = filteredList.map((k) => {
+      const prio = getPrioritasInfo(k)
+      const urg = getUrgensiInfo(k.tingkatUrgensi)
+      const cl = Array.isArray(k.hasilChecklist) ? k.hasilChecklist : []
+      const clText =
+        cl.length > 0 ? `${cl.filter((c) => c.selesai).length}/${cl.length}` : '-'
+
+      return [
+        k.kodeTiket,
+        k.klien?.nama || '-',
+        k.klien?.noTelepon || '-',
+        k.klien?.alamat || '-',
+        k.jenisLayanan?.namaLayanan || '-',
+        k.petugas?.user?.nama || 'Belum Ditugaskan',
+        formatTanggalJam(k.jadwalMulai),
+        formatStatusLabel(k.status),
+        prio.label,
+        prio.skorTeks,
+        urg.label,
+        clText,
+        k.catatan || '',
+        k.alasanGagal || '',
+      ]
+    })
+
+    const csvContent =
+      '\uFEFF' + [headers, ...rows].map((row) => row.map(escapeCsv).join(',')).join('\r\n')
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    const tgl = new Date().toISOString().slice(0, 10)
+    link.href = url
+    link.setAttribute('download', `laporan-kunjungan-${tgl}.csv`)
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+  }
+
+  // Muat kronologi riwayat nyata dari tabel notifikasi saat Drawer dibuka/diperbarui
+  const activeDetailId = activeDetail?.id || null
+  useEffect(() => {
+    if (!activeDetailId) return undefined
+    let aktif = true
+    const ambilRiwayat = async () => {
+      try {
+        const data = await getRiwayatKunjungan(activeDetailId)
+        if (aktif) setRiwayatList(data || [])
+      } catch {
+        if (aktif) setRiwayatList([])
+      } finally {
+        if (aktif) setLoadingRiwayat(false)
+      }
+    }
+    ambilRiwayat()
+    return () => {
+      aktif = false
+    }
+  }, [activeDetailId, riwayatRefreshKey])
+
+  const focusSearchBox = () => {
+    searchInputRef.current?.focus()
+    searchInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+
   const activeFilterCount = [filterStatus, filterPetugas, filterPrioritas, filterLayanan].filter(Boolean).length
 
   const handleResetFilters = () => {
@@ -76,7 +324,6 @@ function DaftarKunjungan() {
     setFilterLayanan('')
   }
 
-  // Filtered List
   const filteredList = kunjunganList.filter((k) => {
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase()
@@ -91,20 +338,65 @@ function DaftarKunjungan() {
     if (filterLayanan && String(k.jenisLayananId) !== filterLayanan) return false
 
     if (filterPrioritas) {
-      const skor = Number(k.skorPrioritas || 50)
-      if (filterPrioritas === 'Tinggi' && skor < 70) return false
-      if (filterPrioritas === 'Sedang' && (skor < 40 || skor >= 70)) return false
-      if (filterPrioritas === 'Rendah' && skor >= 40) return false
+      const { kategori } = getPrioritasInfo(k)
+      if (kategori !== filterPrioritas) return false
     }
 
     return true
   })
 
-  // Submit Create Visit (Mockup 13)
+  // Layanan & Petugas tersaring kualifikasi untuk Modal Buat
+  const layananTerpilihBuat = layananList.find((l) => String(l.id) === String(formLayananId)) || null
+  const petugasCocokBuat = filterPetugasSesuaiLayanan(petugasList, layananTerpilihBuat)
+  const bentrokBuat = deteksiBentrokLokal({
+    kunjunganList,
+    petugasId: formPetugasId,
+    tanggal: formTanggal,
+    waktu: formWaktu,
+    estimasiDurasiMenit: layananTerpilihBuat?.estimasiDurasi,
+  })
+
+  const handleFormLayananChange = (newId) => {
+    setFormLayananId(newId)
+    setCreateError('')
+    if (formPetugasId) {
+      const layananBaru = layananList.find((l) => String(l.id) === String(newId))
+      const cocok = filterPetugasSesuaiLayanan(petugasList, layananBaru)
+      if (!cocok.some((p) => String(p.id) === String(formPetugasId))) {
+        setFormPetugasId('')
+      }
+    }
+  }
+
+  // Layanan & Petugas tersaring kualifikasi untuk Modal Edit
+  const layananTerpilihEdit = layananList.find((l) => String(l.id) === String(editLayananId)) || null
+  const petugasCocokEdit = filterPetugasSesuaiLayanan(petugasList, layananTerpilihEdit)
+  const bentrokEdit = deteksiBentrokLokal({
+    kunjunganList,
+    petugasId: editPetugasId,
+    tanggal: editTanggal,
+    waktu: editWaktu,
+    estimasiDurasiMenit: layananTerpilihEdit?.estimasiDurasi,
+    kecualikanId: activeDetail?.id || null,
+  })
+
+  const handleEditLayananChange = (newId) => {
+    setEditLayananId(newId)
+    setEditError('')
+    if (editPetugasId) {
+      const layananBaru = layananList.find((l) => String(l.id) === String(newId))
+      const cocok = filterPetugasSesuaiLayanan(petugasList, layananBaru)
+      if (!cocok.some((p) => String(p.id) === String(editPetugasId))) {
+        setEditPetugasId('')
+      }
+    }
+  }
+
   const handleCreateSubmit = async (e) => {
     e.preventDefault()
+    setCreateError('')
     if (!formKlienId || !formLayananId || !formTanggal || !formWaktu) {
-      alert('Mohon lengkapi semua bidang yang wajib diisi (*).')
+      setCreateError('Mohon lengkapi semua bidang yang wajib diisi (*).')
       return
     }
 
@@ -116,54 +408,165 @@ function DaftarKunjungan() {
         jenisLayananId: parseInt(formLayananId),
         petugasId: formPetugasId ? parseInt(formPetugasId) : null,
         jadwalMulai: combinedDateTime,
+        tingkatUrgensi: formUrgensi,
+        catatan: formCatatan.trim() || null,
       })
 
       setShowCreateModal(false)
-      // Reset form
       setFormKlienId('')
       setFormLayananId('')
       setFormPetugasId('')
       setFormTanggal('')
       setFormWaktu('')
+      setFormUrgensi('sedang')
       setFormCatatan('')
-      ambilData()
+      setCreateError('')
+      await muatUlangData()
     } catch (err) {
-      alert(err.response?.data?.pesan || 'Gagal membuat kunjungan baru.')
+      setCreateError(err.response?.data?.pesan || 'Gagal membuat kunjungan baru.')
     } finally {
       setSubmittingCreate(false)
     }
   }
 
-  // Update status handler
+  const bukaModalEdit = (kunjungan) => {
+    const { tanggal, waktu } = toLocalDateAndTime(kunjungan.jadwalMulai)
+    setEditLayananId(String(kunjungan.jenisLayananId || ''))
+    setEditPetugasId(kunjungan.petugasId ? String(kunjungan.petugasId) : '')
+    setEditTanggal(tanggal)
+    setEditWaktu(waktu)
+    setEditUrgensi(kunjungan.tingkatUrgensi || 'sedang')
+    setEditCatatan(kunjungan.catatan || '')
+    setEditError('')
+    setShowEditModal(true)
+  }
+
+  const handleEditSubmit = async (e) => {
+    e.preventDefault()
+    if (!activeDetail) return
+    setEditError('')
+
+    if (!editLayananId || !editTanggal || !editWaktu) {
+      setEditError('Jenis layanan, tanggal, dan waktu wajib diisi.')
+      return
+    }
+
+    setSubmittingEdit(true)
+    try {
+      const combinedDateTime = new Date(`${editTanggal}T${editWaktu}`).toISOString()
+      const updated = await updateKunjungan(activeDetail.id, {
+        jenisLayananId: parseInt(editLayananId),
+        petugasId: editPetugasId ? parseInt(editPetugasId) : null,
+        jadwalMulai: combinedDateTime,
+        tingkatUrgensi: editUrgensi,
+        catatan: editCatatan.trim() || null,
+      })
+
+      setShowEditModal(false)
+      setSelectedDetail(updated)
+      setRiwayatRefreshKey((k) => k + 1)
+      await muatUlangData()
+    } catch (err) {
+      setEditError(err.response?.data?.pesan || 'Gagal menyimpan perubahan jadwal kunjungan.')
+    } finally {
+      setSubmittingEdit(false)
+    }
+  }
+
+  const handleDeleteVisit = async () => {
+    if (!activeDetail) return
+    if (!confirm(`Yakin ingin menghapus kunjungan ${activeDetail.kodeTiket} (${activeDetail.klien?.nama || '-'})?`)) {
+      return
+    }
+
+    setDeletingVisit(true)
+    try {
+      await deleteKunjungan(activeDetail.id)
+      tutupDrawer()
+      await muatUlangData()
+    } catch (err) {
+      alert(err.response?.data?.pesan || 'Gagal menghapus kunjungan.')
+    } finally {
+      setDeletingVisit(false)
+    }
+  }
+
+  const bukaModalStatus = (kunjungan) => {
+    setStatusToUpdate(kunjungan.status)
+    setStatusError('')
+    if (kunjungan.status === 'gagal' && kunjungan.alasanGagal) {
+      if (ALASAN_GAGAL_OPSI.includes(kunjungan.alasanGagal)) {
+        setAlasanPreset(kunjungan.alasanGagal)
+        setAlasanDetail('')
+      } else {
+        setAlasanPreset('Lainnya')
+        setAlasanDetail(kunjungan.alasanGagal)
+      }
+    } else {
+      setAlasanPreset('')
+      setAlasanDetail('')
+    }
+    setShowStatusModal(true)
+  }
+
   const handleUpdateStatusSubmit = async (e) => {
     e.preventDefault()
-    if (!selectedDetail || !statusToUpdate) return
+    if (!activeDetail || !statusToUpdate) return
 
+    let alasanFinal = null
+    if (statusToUpdate === 'gagal') {
+      alasanFinal =
+        alasanPreset === 'Lainnya'
+          ? alasanDetail.trim()
+          : [alasanPreset, alasanDetail.trim()].filter(Boolean).join(' — ')
+      if (!alasanFinal) {
+        setStatusError('Mohon pilih atau tuliskan alasan kegagalan kunjungan.')
+        return
+      }
+    }
+
+    setStatusError('')
     setUpdatingStatus(true)
     try {
-      await updateStatusKunjungan(selectedDetail.id, statusToUpdate)
+      const updated = await updateStatusKunjungan(activeDetail.id, statusToUpdate, alasanFinal)
       setShowStatusModal(false)
-      // Update local state
-      setSelectedDetail((prev) => (prev ? { ...prev, status: statusToUpdate } : null))
-      ambilData()
+      setSelectedDetail(updated || { ...activeDetail, status: statusToUpdate, alasanGagal: alasanFinal })
+      setRiwayatRefreshKey((k) => k + 1)
+      await muatUlangData()
     } catch (err) {
-      alert('Gagal mengupdate status.')
+      setStatusError(err.response?.data?.pesan || 'Gagal mengupdate status.')
     } finally {
       setUpdatingStatus(false)
     }
   }
 
-  // Helper for priority tag
-  const getPrioritasInfo = (skorPrioritas) => {
-    const val = Number(skorPrioritas || 75)
-    if (val >= 70) return { label: 'Tinggi', cls: 'badge-prioritas-tinggi' }
-    if (val >= 40) return { label: 'Sedang', cls: 'badge-prioritas-sedang' }
-    return { label: 'Rendah', cls: 'badge-prioritas-rendah' }
-  }
+  const pratinjauPrioritasBuat = hitungPratinjauPrioritas({
+    tanggal: formTanggal,
+    waktu: formWaktu,
+    jenisLayanan: layananTerpilihBuat,
+    klien: klienList.find((k) => String(k.id) === String(formKlienId)),
+    petugas: petugasList.find((p) => String(p.id) === String(formPetugasId)),
+    tingkatUrgensi: formUrgensi,
+  })
+
+  const pratinjauPrioritasEdit = activeDetail
+    ? hitungPratinjauPrioritas({
+        tanggal: editTanggal,
+        waktu: editWaktu,
+        jenisLayanan: layananTerpilihEdit,
+        klien: activeDetail.klien,
+        petugas: petugasList.find((p) => String(p.id) === String(editPetugasId)),
+        tingkatUrgensi: editUrgensi,
+      })
+    : null
+
+  const selectedPrio = activeDetail ? getPrioritasInfo(activeDetail) : null
+  const selectedUrgensi = activeDetail ? getUrgensiInfo(activeDetail.tingkatUrgensi) : null
+  const selectedDetailSkor = activeDetail?.detailPrioritas || null
 
   return (
     <div className="daftar-kunjungan-page">
-      <Navbar />
+      <Navbar onOpenSearch={focusSearchBox} />
 
       <main className="daftar-content-container">
         {/* Back Link */}
@@ -176,27 +579,50 @@ function DaftarKunjungan() {
           </Link>
         </div>
 
-        {/* Page Header (Mockup 09) */}
+        {/* Page Header */}
         <div className="daftar-header-row">
           <div className="daftar-titles">
             <h1 className="daftar-title">Daftar Kunjungan</h1>
-            <p className="daftar-subtitle">Kelola seluruh jadwal kunjungan lapangan.</p>
+            <p className="daftar-subtitle">Kelola seluruh jadwal kunjungan lapangan berdasarkan urutan prioritas.</p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowCreateModal(true)}
-            className="sambang-btn sambang-btn-primary"
-          >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-              <line x1="12" y1="5" x2="12" y2="19" />
-              <line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
-            <span>Buat Kunjungan</span>
-          </button>
+          {isAdmin && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                disabled={filteredList.length === 0}
+                className="sambang-btn sambang-btn-secondary"
+              >
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+                <span>Export CSV</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCreateError('')
+                  setShowCreateModal(true)
+                }}
+                className="sambang-btn sambang-btn-primary"
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+                  <line x1="12" y1="5" x2="12" y2="19" />
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                <span>Buat Kunjungan</span>
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Filter Bar (Mockup 09) */}
+        {error && <p className="sambang-error">{error}</p>}
+
+        {/* Filter Bar */}
         <section className="daftar-filter-card sambang-card">
           <div className="filter-search-box sambang-field-wrap">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -204,6 +630,7 @@ function DaftarKunjungan() {
               <line x1="21" y1="21" x2="16.65" y2="16.65" />
             </svg>
             <input
+              ref={searchInputRef}
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -212,7 +639,6 @@ function DaftarKunjungan() {
           </div>
 
           <div className="filter-dropdowns-row">
-            {/* Status */}
             <div className="filter-select-wrap">
               <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
                 <option value="">Status</option>
@@ -225,19 +651,19 @@ function DaftarKunjungan() {
               </select>
             </div>
 
-            {/* Petugas */}
-            <div className="filter-select-wrap">
-              <select value={filterPetugas} onChange={(e) => setFilterPetugas(e.target.value)}>
-                <option value="">Petugas</option>
-                {petugasList.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.user?.nama}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {isAdmin && (
+              <div className="filter-select-wrap">
+                <select value={filterPetugas} onChange={(e) => setFilterPetugas(e.target.value)}>
+                  <option value="">Petugas</option>
+                  {petugasList.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.user?.nama}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
-            {/* Prioritas */}
             <div className="filter-select-wrap">
               <select value={filterPrioritas} onChange={(e) => setFilterPrioritas(e.target.value)}>
                 <option value="">Prioritas</option>
@@ -247,7 +673,6 @@ function DaftarKunjungan() {
               </select>
             </div>
 
-            {/* Jenis Layanan */}
             <div className="filter-select-wrap">
               <select value={filterLayanan} onChange={(e) => setFilterLayanan(e.target.value)}>
                 <option value="">Jenis Layanan</option>
@@ -259,7 +684,6 @@ function DaftarKunjungan() {
               </select>
             </div>
 
-            {/* Active Count & Reset */}
             {activeFilterCount > 0 && (
               <span className="active-filter-badge">{activeFilterCount} filter aktif</span>
             )}
@@ -276,7 +700,7 @@ function DaftarKunjungan() {
           </div>
         </section>
 
-        {/* Table (Mockup 09) */}
+        {/* Table */}
         <section className="sambang-table-wrap">
           <table className="sambang-table">
             <thead>
@@ -293,63 +717,77 @@ function DaftarKunjungan() {
               </tr>
             </thead>
             <tbody>
-              {filteredList.map((k, idx) => {
-                const prio = getPrioritasInfo(k.skorPrioritas)
-                return (
-                  <tr
-                    key={k.id}
-                    onClick={() => setSelectedDetail(k)}
-                    className="clickable-table-row"
-                  >
-                    <td>{idx + 1}</td>
-                    <td>
-                      <span className="table-ticket-code">{k.kodeTiket}</span>
-                    </td>
-                    <td>
-                      <strong>{k.klien?.nama || 'Klien'}</strong>
-                    </td>
-                    <td>{k.jenisLayanan?.namaLayanan || 'Layanan'}</td>
-                    <td>{k.petugas?.user?.nama || 'Siti Perawat'}</td>
-                    <td>
-                      {new Date(k.jadwalMulai).toLocaleDateString('id-ID', {
-                        day: 'numeric',
-                        month: 'short',
-                        year: 'numeric',
-                      })}
-                      <br />
-                      <span className="table-time-muted">
-                        {new Date(k.jadwalMulai).toLocaleTimeString('id-ID', {
-                          hour: '2-digit',
-                          minute: '2-digit',
+              {loading ? (
+                <tr>
+                  <td colSpan="9" style={{ textAlign: 'center', padding: '32px' }}>
+                    Memuat data kunjungan...
+                  </td>
+                </tr>
+              ) : (
+                filteredList.map((k, idx) => {
+                  const prio = getPrioritasInfo(k)
+                  return (
+                    <tr
+                      key={k.id}
+                      onClick={() => {
+                        setLoadingRiwayat(true)
+                        setSelectedDetail(k)
+                      }}
+                      className="clickable-table-row"
+                    >
+                      <td>{idx + 1}</td>
+                      <td>
+                        <span className="table-ticket-code">{k.kodeTiket}</span>
+                      </td>
+                      <td>
+                        <strong>{k.klien?.nama || '-'}</strong>
+                      </td>
+                      <td>{k.jenisLayanan?.namaLayanan || '-'}</td>
+                      <td>{k.petugas?.user?.nama || 'Belum Ditugaskan'}</td>
+                      <td>
+                        {new Date(k.jadwalMulai).toLocaleDateString('id-ID', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
                         })}
-                      </span>
-                    </td>
-                    <td>
-                      <span className={`sambang-badge badge-${k.status}`}>
-                        {k.status.replace('_', ' ')}
-                      </span>
-                    </td>
-                    <td>
-                      <span className={`sambang-badge ${prio.cls}`}>{prio.label}</span>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setSelectedDetail(k)
-                        }}
-                        className="table-action-dots"
-                        title="Detail Kunjungan"
-                        aria-label="Aksi"
-                      >
-                        ⋮
-                      </button>
-                    </td>
-                  </tr>
-                )
-              })}
-              {filteredList.length === 0 && (
+                        <br />
+                        <span className="table-time-muted">
+                          {new Date(k.jadwalMulai).toLocaleTimeString('id-ID', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={`sambang-badge badge-${k.status}`}>
+                          {formatStatusLabel(k.status)}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={`sambang-badge ${prio.cls}`} title={`Skor prioritas: ${prio.skorTeks} / 100`}>
+                          {prio.label} · {prio.skorTeks}
+                        </span>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setLoadingRiwayat(true)
+                            setSelectedDetail(k)
+                          }}
+                          className="table-action-dots"
+                          title="Detail Kunjungan"
+                          aria-label="Aksi"
+                        >
+                          ⋮
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                })
+              )}
+              {!loading && filteredList.length === 0 && (
                 <tr>
                   <td colSpan="9" style={{ textAlign: 'center', padding: '36px' }}>
                     <p style={{ margin: 0, color: 'var(--sambang-muted)', fontSize: '13.5px' }}>
@@ -363,17 +801,16 @@ function DaftarKunjungan() {
         </section>
 
         {/* ========================================================
-           DETAIL KUNJUNGAN — PANEL SAMPING (Drawer - Mockup 10)
+           DETAIL KUNJUNGAN — PANEL SAMPING (Drawer)
            ======================================================== */}
-        {selectedDetail && (
-          <div className="sambang-drawer-backdrop" onClick={() => setSelectedDetail(null)}>
+        {activeDetail && (
+          <div className="sambang-drawer-backdrop" onClick={tutupDrawer}>
             <div className="sambang-drawer-panel" onClick={(e) => e.stopPropagation()}>
-              {/* Drawer Top Header */}
               <div className="drawer-header">
                 <div className="drawer-header-left">
                   <button
                     type="button"
-                    onClick={() => setSelectedDetail(null)}
+                    onClick={tutupDrawer}
                     className="drawer-back-btn"
                   >
                     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2">
@@ -385,7 +822,7 @@ function DaftarKunjungan() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setSelectedDetail(null)}
+                  onClick={tutupDrawer}
                   className="sambang-btn-icon"
                   aria-label="Tutup"
                 >
@@ -393,20 +830,26 @@ function DaftarKunjungan() {
                 </button>
               </div>
 
-              {/* Drawer Body Content */}
               <div className="drawer-body">
-                {/* Ticket code & badges row */}
                 <div className="drawer-badges-row">
-                  <span className="drawer-ticket-code">{selectedDetail.kodeTiket}</span>
-                  <span className={`sambang-badge badge-${selectedDetail.status}`}>
-                    ● {selectedDetail.status.replace('_', ' ')}
+                  <span className="drawer-ticket-code">{activeDetail.kodeTiket}</span>
+                  <span className={`sambang-badge badge-${activeDetail.status}`}>
+                    ● {formatStatusLabel(activeDetail.status)}
                   </span>
-                  <span className="sambang-badge badge-prioritas-tinggi">
-                    ● Prioritas Tinggi
-                  </span>
+                  {selectedPrio && (
+                    <span className={`sambang-badge ${selectedPrio.cls}`}>
+                      ● Prioritas {selectedPrio.label} ({selectedPrio.skorTeks})
+                    </span>
+                  )}
                 </div>
 
-                {/* Client Profile Box */}
+                {activeDetail.status === 'gagal' && (
+                  <div className="sambang-error">
+                    <strong>Alasan Kegagalan:</strong>{' '}
+                    {activeDetail.alasanGagal || 'Tidak ada keterangan alasan gagal.'}
+                  </div>
+                )}
+
                 <div className="drawer-client-card">
                   <div className="drawer-avatar">
                     <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -416,36 +859,65 @@ function DaftarKunjungan() {
                   </div>
                   <div className="drawer-client-info">
                     <strong className="drawer-client-name">
-                      {selectedDetail.klien?.nama || 'Budi Santoso'}
+                      {activeDetail.klien?.nama || '-'}
                     </strong>
                     <span className="drawer-client-phone">
-                      {selectedDetail.klien?.noTelepon || '+62 812 3456 7890'}
+                      {activeDetail.klien?.noTelepon || 'Nomor telepon belum tersedia'}
                     </span>
                     <span className="drawer-client-addr">
-                      {selectedDetail.klien?.alamat || 'Jl. Melati No. 12, Bandung'}
+                      {activeDetail.klien?.alamat || 'Alamat belum tersedia'}
                     </span>
                   </div>
                 </div>
 
                 {/* Action Buttons */}
                 <div className="drawer-actions-row">
-                  <a
-                    href={`tel:${selectedDetail.klien?.noTelepon || '081234567890'}`}
-                    className="sambang-btn sambang-btn-secondary sambang-btn-sm"
-                  >
-                    Hubungi Klien
-                  </a>
+                  {activeDetail.klien?.noTelepon ? (
+                    <a
+                      href={`tel:${activeDetail.klien.noTelepon}`}
+                      className="sambang-btn sambang-btn-secondary sambang-btn-sm"
+                    >
+                      Hubungi Klien
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled
+                      className="sambang-btn sambang-btn-secondary sambang-btn-sm"
+                      style={{ opacity: 0.55, cursor: 'not-allowed' }}
+                    >
+                      Kontak Kosong
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => {
-                      setStatusToUpdate(selectedDetail.status)
-                      setShowStatusModal(true)
-                    }}
+                    onClick={() => bukaModalStatus(activeDetail)}
                     className="sambang-btn sambang-btn-primary sambang-btn-sm"
                   >
                     Update Status
                   </button>
                 </div>
+
+                {/* Admin-only Actions: Edit / Reschedule & Hapus */}
+                {isAdmin && (
+                  <div className="drawer-admin-actions">
+                    <button
+                      type="button"
+                      onClick={() => bukaModalEdit(activeDetail)}
+                      className="sambang-btn sambang-btn-secondary sambang-btn-sm"
+                    >
+                      Edit / Reschedule
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDeleteVisit}
+                      disabled={deletingVisit}
+                      className="sambang-btn sambang-btn-danger sambang-btn-sm"
+                    >
+                      {deletingVisit ? 'Menghapus...' : 'Hapus Kunjungan'}
+                    </button>
+                  </div>
+                )}
 
                 {/* Section: Informasi Kunjungan */}
                 <div className="drawer-section">
@@ -462,7 +934,7 @@ function DaftarKunjungan() {
                       </span>
                       <div className="info-text">
                         <strong>
-                          {new Date(selectedDetail.jadwalMulai).toLocaleDateString('id-ID', {
+                          {new Date(activeDetail.jadwalMulai).toLocaleDateString('id-ID', {
                             day: 'numeric',
                             month: 'long',
                             year: 'numeric',
@@ -480,16 +952,12 @@ function DaftarKunjungan() {
                       </span>
                       <div className="info-text">
                         <strong>
-                          {new Date(selectedDetail.jadwalMulai).toLocaleTimeString('id-ID', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                          {' - '}
-                          {new Date(new Date(selectedDetail.jadwalMulai).getTime() + 60 * 60 * 1000).toLocaleTimeString(
-                            'id-ID',
-                            { hour: '2-digit', minute: '2-digit' }
+                          {formatRentangJam(
+                            activeDetail.jadwalMulai,
+                            activeDetail.jenisLayanan?.estimasiDurasi
                           )}
                         </strong>
+                        <span>Estimasi durasi: {activeDetail.jenisLayanan?.estimasiDurasi || 60} menit</span>
                       </div>
                     </div>
 
@@ -501,7 +969,7 @@ function DaftarKunjungan() {
                         </svg>
                       </span>
                       <div className="info-text">
-                        <strong>{selectedDetail.petugas?.user?.nama || 'Siti Perawat'}</strong>
+                        <strong>{activeDetail.petugas?.user?.nama || 'Belum Ditugaskan'}</strong>
                         <span>Petugas</span>
                       </div>
                     </div>
@@ -514,8 +982,13 @@ function DaftarKunjungan() {
                         </svg>
                       </span>
                       <div className="info-text">
-                        <strong>{selectedDetail.jenisLayanan?.namaLayanan || 'Kunjungan Perawat'}</strong>
-                        <span>Jenis Layanan</span>
+                        <strong>{activeDetail.jenisLayanan?.namaLayanan || '-'}</strong>
+                        <span>
+                          Jenis Layanan
+                          {activeDetail.jenisLayanan?.kualifikasi?.namaKualifikasi
+                            ? ` · Kualifikasi: ${activeDetail.jenisLayanan.kualifikasi.namaKualifikasi}`
+                            : ''}
+                        </span>
                       </div>
                     </div>
 
@@ -531,45 +1004,180 @@ function DaftarKunjungan() {
                       <div className="info-text">
                         <span className="info-catatan-label">Catatan</span>
                         <p className="info-catatan-body">
-                          {selectedDetail.alasanGagal || 'Pasien lansia, pastikan membawa peralatan medis lengkap.'}
+                          {activeDetail.catatan || 'Tidak ada catatan khusus.'}
                         </p>
                       </div>
                     </div>
                   </div>
                 </div>
 
-                {/* Section: Riwayat Aktivitas (Mockup 10) */}
-                <div className="drawer-section">
-                  <h3 className="drawer-section-title">Riwayat Aktivitas</h3>
-                  <div className="drawer-timeline">
-                    <div className="drawer-timeline-step">
-                      <div className="dt-circle teal" />
-                      <div className="dt-content">
-                        <strong>Dibuat oleh Admin</strong>
-                        <span>10 Okt 2025 · 14:20</span>
+                {/* Section: Data Tambahan Klien Lintas Sektor */}
+                {activeDetail.klien?.dataTambahan &&
+                  typeof activeDetail.klien.dataTambahan === 'object' &&
+                  Object.keys(activeDetail.klien.dataTambahan).length > 0 && (
+                    <div className="drawer-section">
+                      <h3 className="drawer-section-title">Data Tambahan Klien</h3>
+                      <div className="drawer-metadata-grid">
+                        {Object.entries(activeDetail.klien.dataTambahan).map(([key, val]) => (
+                          <div key={key} className="drawer-metadata-item">
+                            <span>{key}</span>
+                            <strong>{String(val)}</strong>
+                          </div>
+                        ))}
                       </div>
                     </div>
+                  )}
 
-                    <div className="drawer-timeline-line" />
-
-                    <div className="drawer-timeline-step">
-                      <div className="dt-circle blue" />
-                      <div className="dt-content">
-                        <strong>Ditugaskan ke {selectedDetail.petugas?.user?.nama || 'Siti Perawat'}</strong>
-                        <span>11 Okt 2025 · 09:15</span>
-                      </div>
+                {/* Section: Checklist Layanan Dinamis */}
+                {activeChecklistItems.length > 0 && (
+                  <div className="drawer-section">
+                    <div className="priority-breakdown-header">
+                      <h3 className="drawer-section-title">Checklist Layanan</h3>
+                      <span className="priority-mode-tag">
+                        {activeChecklistItems.filter((c) => c.selesai).length} / {activeChecklistItems.length} selesai
+                      </span>
                     </div>
 
-                    <div className="drawer-timeline-line" />
+                    <div className="drawer-checklist-card">
+                      {activeChecklistItems.map((item, idx) => (
+                        <label
+                          key={`${item.label}-${idx}`}
+                          className={`drawer-checklist-item ${item.selesai ? 'done' : ''}`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={Boolean(item.selesai)}
+                            onChange={() => handleToggleChecklistItem(idx)}
+                          />
+                          <span>{item.label}</span>
+                        </label>
+                      ))}
 
-                    <div className="drawer-timeline-step">
-                      <div className="dt-circle orange" />
-                      <div className="dt-content">
-                        <strong>Status diubah ke Dalam Perjalanan</strong>
-                        <span>12 Okt 2025 · 08:45</span>
+                      <div className="drawer-checklist-footer">
+                        <button
+                          type="button"
+                          onClick={handleSimpanChecklist}
+                          disabled={savingChecklist}
+                          className="sambang-btn sambang-btn-primary sambang-btn-sm"
+                        >
+                          {savingChecklist ? 'Menyimpan...' : 'Simpan Checklist'}
+                        </button>
+                        {checklistNotice && (
+                          <span className="drawer-checklist-saved">{checklistNotice}</span>
+                        )}
                       </div>
                     </div>
                   </div>
+                )}
+
+                {/* Section: Rincian Skor Prioritas */}
+                {selectedPrio && (
+                  <div className="drawer-section">
+                    <div className="priority-breakdown-header">
+                      <h3 className="drawer-section-title">Rincian Skor Prioritas</h3>
+                      <span className="priority-mode-tag">
+                        {selectedDetailSkor?.historis ? 'Skor Historis' : 'Hitung Otomatis'}
+                      </span>
+                    </div>
+
+                    <div className="priority-breakdown-card">
+                      <div className="priority-score-headline">
+                        <div>
+                          <span className="priority-score-caption">Skor Akhir (Skala 0–100)</span>
+                          <div className="priority-score-big">
+                            <strong>{selectedPrio.skorTeks}</strong>
+                            <span>/ 100</span>
+                          </div>
+                        </div>
+                        <span className={`sambang-badge ${selectedPrio.cls}`}>
+                          ● {selectedPrio.label}
+                        </span>
+                      </div>
+
+                      {selectedDetailSkor && (
+                        <div className="priority-factor-list">
+                          <div className="priority-factor-row">
+                            <div className="priority-factor-meta">
+                              <strong>
+                                Faktor Waktu ({Math.round((selectedDetailSkor.bobotWaktuEfektif || 0.5) * 80)}%)
+                              </strong>
+                              <span>
+                                {formatSelisihWaktu(selectedDetailSkor.selisihJam)}
+                                {selectedDetailSkor.terlambat ? ' · Lewat jadwal' : ''}
+                              </span>
+                            </div>
+                            <span className="priority-factor-val">{selectedDetailSkor.skorWaktu}</span>
+                          </div>
+
+                          <div className="priority-factor-row">
+                            <div className="priority-factor-meta">
+                              <strong>
+                                Faktor Lokasi ({Math.round((selectedDetailSkor.bobotLokasiEfektif || 0.5) * 80)}%)
+                              </strong>
+                              <span>
+                                {selectedDetailSkor.lokasiTersedia
+                                  ? `${selectedDetailSkor.jarakKm} km (${
+                                      selectedDetailSkor.sumberLokasi === 'kunjungan_sebelumnya'
+                                        ? `dari tiket ${selectedDetailSkor.kunjunganReferensiKode || 'sebelumnya'}`
+                                        : 'dari posisi petugas'
+                                    })`
+                                  : 'Koordinat belum lengkap (netral 50)'}
+                              </span>
+                            </div>
+                            <span className="priority-factor-val">{selectedDetailSkor.skorLokasi}</span>
+                          </div>
+
+                          <div className="priority-factor-row">
+                            <div className="priority-factor-meta">
+                              <strong>Tingkat Urgensi Kasus (20%)</strong>
+                              <span>Kategori: {selectedUrgensi?.label || 'Sedang'}</span>
+                            </div>
+                            <span className="priority-factor-val">{selectedDetailSkor.skorUrgensi}</span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Section: Riwayat Aktivitas Kunjungan (kronologis dari database) */}
+                <div className="drawer-section">
+                  <h3 className="drawer-section-title">Riwayat Aktivitas</h3>
+                  {loadingRiwayat ? (
+                    <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--sambang-muted)' }}>
+                      Memuat riwayat aktivitas...
+                    </p>
+                  ) : riwayatList.length > 0 ? (
+                    <div className="drawer-timeline">
+                      {riwayatList.map((ev, idx) => {
+                        const style = getNotifikasiStyle(ev.jenisNotifikasi)
+                        return (
+                          <div key={ev.id}>
+                            <div className="drawer-timeline-step">
+                              <div className={`dt-circle ${style.dotCls}`} />
+                              <div className="dt-content">
+                                <strong>{ev.pesan}</strong>
+                                <span>
+                                  {style.label} · {formatTanggalJam(ev.createdAt)}
+                                </span>
+                              </div>
+                            </div>
+                            {idx < riwayatList.length - 1 && <div className="drawer-timeline-line" />}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <div className="drawer-timeline">
+                      <div className="drawer-timeline-step">
+                        <div className="dt-circle teal" />
+                        <div className="dt-content">
+                          <strong>Tiket kunjungan dibuat ({activeDetail.kodeTiket})</strong>
+                          <span>{formatTanggalJam(activeDetail.createdAt)}</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -577,9 +1185,9 @@ function DaftarKunjungan() {
         )}
 
         {/* ========================================================
-           MODAL BUAT KUNJUNGAN BARU (Mockup 13)
+           MODAL BUAT KUNJUNGAN BARU (Admin Only)
            ======================================================== */}
-        {showCreateModal && (
+        {showCreateModal && isAdmin && (
           <div className="sambang-modal-backdrop" onClick={() => setShowCreateModal(false)}>
             <div className="sambang-modal-card" onClick={(e) => e.stopPropagation()}>
               <div className="sambang-modal-header">
@@ -596,7 +1204,6 @@ function DaftarKunjungan() {
 
               <form onSubmit={handleCreateSubmit}>
                 <div className="sambang-modal-body">
-                  {/* Pilih Klien * */}
                   <div className="sambang-field">
                     <label>Pilih Klien *</label>
                     <div className="klien-select-with-btn">
@@ -629,26 +1236,24 @@ function DaftarKunjungan() {
                     </div>
                   </div>
 
-                  {/* Jenis Layanan * */}
                   <div className="sambang-field">
                     <label>Jenis Layanan *</label>
                     <div className="sambang-field-wrap">
                       <select
                         value={formLayananId}
-                        onChange={(e) => setFormLayananId(e.target.value)}
+                        onChange={(e) => handleFormLayananChange(e.target.value)}
                         required
                       >
                         <option value="">Pilih jenis layanan</option>
                         {layananList.map((l) => (
                           <option key={l.id} value={l.id}>
-                            {l.namaLayanan}
+                            {l.namaLayanan} ({l.estimasiDurasi} mnt · {l.kualifikasi?.namaKualifikasi || '-'})
                           </option>
                         ))}
                       </select>
                     </div>
                   </div>
 
-                  {/* Tanggal & Waktu * */}
                   <div className="form-two-cols">
                     <div className="sambang-field">
                       <label>Tanggal *</label>
@@ -675,35 +1280,51 @@ function DaftarKunjungan() {
                     </div>
                   </div>
 
-                  {/* Petugas */}
                   <div className="sambang-field">
                     <label>Petugas</label>
                     <div className="sambang-field-wrap">
                       <select
                         value={formPetugasId}
-                        onChange={(e) => setFormPetugasId(e.target.value)}
+                        onChange={(e) => {
+                          setFormPetugasId(e.target.value)
+                          setCreateError('')
+                        }}
                       >
-                        <option value="">Pilih petugas</option>
-                        {petugasList.map((p) => (
+                        <option value="">Belum ditugaskan (opsional)</option>
+                        {petugasCocokBuat.map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.user?.nama}
+                            {p.user?.nama} {p.areaKerja ? `— ${p.areaKerja}` : ''}
                           </option>
                         ))}
                       </select>
                     </div>
+                    {layananTerpilihBuat && (
+                      <span className="priority-field-hint">
+                        {petugasCocokBuat.length > 0
+                          ? `Menampilkan ${petugasCocokBuat.length} petugas berkualifikasi "${layananTerpilihBuat.kualifikasi?.namaKualifikasi || '-'}".`
+                          : `Belum ada petugas dengan kualifikasi "${layananTerpilihBuat.kualifikasi?.namaKualifikasi || '-'}". Kunjungan tetap dapat dibuat tanpa petugas terlebih dahulu.`}
+                      </span>
+                    )}
                   </div>
 
-                  {/* Prioritas (Radio buttons Rendah, Sedang, Tinggi) */}
+                  {bentrokBuat && (
+                    <div className="sambang-error">
+                      <strong>Peringatan Bentrok Jadwal:</strong> Petugas ini sudah memiliki kunjungan{' '}
+                      <strong>{bentrokBuat.kodeTiket}</strong> ({bentrokBuat.klien?.nama || '-'}) pada{' '}
+                      {formatRentangJam(bentrokBuat.jadwalMulai, bentrokBuat.jenisLayanan?.estimasiDurasi)}.
+                    </div>
+                  )}
+
                   <div className="sambang-field">
-                    <label>Prioritas *</label>
+                    <label>Tingkat Urgensi Kasus *</label>
                     <div className="prioritas-radios-group">
                       <label className="prioritas-radio-label">
                         <input
                           type="radio"
                           name="prioritas"
-                          value="Rendah"
-                          checked={formPrioritas === 'Rendah'}
-                          onChange={(e) => setFormPrioritas(e.target.value)}
+                          value="rendah"
+                          checked={formUrgensi === 'rendah'}
+                          onChange={(e) => setFormUrgensi(e.target.value)}
                         />
                         <span>Rendah</span>
                       </label>
@@ -712,9 +1333,9 @@ function DaftarKunjungan() {
                         <input
                           type="radio"
                           name="prioritas"
-                          value="Sedang"
-                          checked={formPrioritas === 'Sedang'}
-                          onChange={(e) => setFormPrioritas(e.target.value)}
+                          value="sedang"
+                          checked={formUrgensi === 'sedang'}
+                          onChange={(e) => setFormUrgensi(e.target.value)}
                         />
                         <span>Sedang</span>
                       </label>
@@ -723,16 +1344,35 @@ function DaftarKunjungan() {
                         <input
                           type="radio"
                           name="prioritas"
-                          value="Tinggi"
-                          checked={formPrioritas === 'Tinggi'}
-                          onChange={(e) => setFormPrioritas(e.target.value)}
+                          value="tinggi"
+                          checked={formUrgensi === 'tinggi'}
+                          onChange={(e) => setFormUrgensi(e.target.value)}
                         />
                         <span>Tinggi</span>
                       </label>
                     </div>
+                    <span className="priority-field-hint">
+                      Berkontribusi 20% ke skor prioritas; 80% dihitung otomatis dari kedekatan jadwal &amp; lokasi sesuai bobot layanan.
+                    </span>
                   </div>
 
-                  {/* Catatan (opsional) */}
+                  {pratinjauPrioritasBuat && (
+                    <div className="sambang-note priority-preview-box">
+                      <div className="priority-preview-top">
+                        <strong>Estimasi Skor Prioritas</strong>
+                        <span className={`sambang-badge ${pratinjauPrioritasBuat.cls}`}>
+                          ● {pratinjauPrioritasBuat.label} ({pratinjauPrioritasBuat.skorTeks}/100)
+                        </span>
+                      </div>
+                      <p>
+                        Waktu: <strong>{pratinjauPrioritasBuat.skorWaktu}</strong> ({pratinjauPrioritasBuat.wWaktu}%) · Lokasi:{' '}
+                        <strong>{pratinjauPrioritasBuat.skorLokasi}</strong> ({pratinjauPrioritasBuat.wLokasi}%
+                        {pratinjauPrioritasBuat.lokasiTersedia ? `, ${pratinjauPrioritasBuat.jarakKm} km` : ', netral'}) · Urgensi:{' '}
+                        <strong>{pratinjauPrioritasBuat.skorUrgensi}</strong> (20%)
+                      </p>
+                    </div>
+                  )}
+
                   <div className="sambang-field">
                     <label>Catatan (opsional)</label>
                     <textarea
@@ -743,6 +1383,8 @@ function DaftarKunjungan() {
                       rows={3}
                     />
                   </div>
+
+                  {createError && <p className="sambang-error">{createError}</p>}
                 </div>
 
                 <div className="sambang-modal-footer">
@@ -755,7 +1397,7 @@ function DaftarKunjungan() {
                   </button>
                   <button
                     type="submit"
-                    disabled={submittingCreate}
+                    disabled={submittingCreate || Boolean(bentrokBuat)}
                     className="sambang-btn sambang-btn-primary sambang-btn-sm"
                   >
                     {submittingCreate ? 'Menyimpan...' : 'Simpan'}
@@ -766,8 +1408,205 @@ function DaftarKunjungan() {
           </div>
         )}
 
+        {/* ========================================================
+           MODAL EDIT / RESCHEDULE KUNJUNGAN (Admin Only)
+           ======================================================== */}
+        {showEditModal && activeDetail && isAdmin && (
+          <div className="sambang-modal-backdrop" onClick={() => setShowEditModal(false)}>
+            <div className="sambang-modal-card" onClick={(e) => e.stopPropagation()}>
+              <div className="sambang-modal-header">
+                <h2>Edit / Reschedule Kunjungan</h2>
+                <button
+                  type="button"
+                  onClick={() => setShowEditModal(false)}
+                  className="sambang-btn-icon"
+                  aria-label="Tutup"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <form onSubmit={handleEditSubmit}>
+                <div className="sambang-modal-body">
+                  <div className="sambang-field">
+                    <label>Tiket &amp; Klien</label>
+                    <div style={{ padding: '10px 14px', background: '#f8fafc', borderRadius: '10px', border: '1px solid var(--sambang-border)', fontSize: '13px' }}>
+                      <strong style={{ fontFamily: 'monospace', color: 'var(--sambang-blue)' }}>{activeDetail.kodeTiket}</strong>
+                      <span> · {activeDetail.klien?.nama || '-'}</span>
+                    </div>
+                  </div>
+
+                  <div className="sambang-field">
+                    <label>Jenis Layanan *</label>
+                    <div className="sambang-field-wrap">
+                      <select
+                        value={editLayananId}
+                        onChange={(e) => handleEditLayananChange(e.target.value)}
+                        required
+                      >
+                        <option value="">Pilih jenis layanan</option>
+                        {layananList.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.namaLayanan} ({l.estimasiDurasi} mnt · {l.kualifikasi?.namaKualifikasi || '-'})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="form-two-cols">
+                    <div className="sambang-field">
+                      <label>Tanggal *</label>
+                      <div className="sambang-field-wrap">
+                        <input
+                          type="date"
+                          value={editTanggal}
+                          onChange={(e) => setEditTanggal(e.target.value)}
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    <div className="sambang-field">
+                      <label>Waktu *</label>
+                      <div className="sambang-field-wrap">
+                        <input
+                          type="time"
+                          value={editWaktu}
+                          onChange={(e) => setEditWaktu(e.target.value)}
+                          required
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="sambang-field">
+                    <label>Petugas</label>
+                    <div className="sambang-field-wrap">
+                      <select
+                        value={editPetugasId}
+                        onChange={(e) => {
+                          setEditPetugasId(e.target.value)
+                          setEditError('')
+                        }}
+                      >
+                        <option value="">Belum ditugaskan (kosongkan)</option>
+                        {petugasCocokEdit.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.user?.nama} {p.areaKerja ? `— ${p.areaKerja}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {layananTerpilihEdit && (
+                      <span className="priority-field-hint">
+                        {petugasCocokEdit.length > 0
+                          ? `Menampilkan ${petugasCocokEdit.length} petugas berkualifikasi "${layananTerpilihEdit.kualifikasi?.namaKualifikasi || '-'}".`
+                          : `Belum ada petugas berkualifikasi "${layananTerpilihEdit.kualifikasi?.namaKualifikasi || '-'}".`}
+                      </span>
+                    )}
+                  </div>
+
+                  {bentrokEdit && (
+                    <div className="sambang-error">
+                      <strong>Peringatan Bentrok Jadwal:</strong> Petugas ini sudah memiliki kunjungan{' '}
+                      <strong>{bentrokEdit.kodeTiket}</strong> ({bentrokEdit.klien?.nama || '-'}) pada{' '}
+                      {formatRentangJam(bentrokEdit.jadwalMulai, bentrokEdit.jenisLayanan?.estimasiDurasi)}.
+                    </div>
+                  )}
+
+                  <div className="sambang-field">
+                    <label>Tingkat Urgensi Kasus *</label>
+                    <div className="prioritas-radios-group">
+                      <label className="prioritas-radio-label">
+                        <input
+                          type="radio"
+                          name="editUrgensi"
+                          value="rendah"
+                          checked={editUrgensi === 'rendah'}
+                          onChange={(e) => setEditUrgensi(e.target.value)}
+                        />
+                        <span>Rendah</span>
+                      </label>
+
+                      <label className="prioritas-radio-label">
+                        <input
+                          type="radio"
+                          name="editUrgensi"
+                          value="sedang"
+                          checked={editUrgensi === 'sedang'}
+                          onChange={(e) => setEditUrgensi(e.target.value)}
+                        />
+                        <span>Sedang</span>
+                      </label>
+
+                      <label className="prioritas-radio-label high">
+                        <input
+                          type="radio"
+                          name="editUrgensi"
+                          value="tinggi"
+                          checked={editUrgensi === 'tinggi'}
+                          onChange={(e) => setEditUrgensi(e.target.value)}
+                        />
+                        <span>Tinggi</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {pratinjauPrioritasEdit && (
+                    <div className="sambang-note priority-preview-box">
+                      <div className="priority-preview-top">
+                        <strong>Estimasi Skor Setelah Perubahan</strong>
+                        <span className={`sambang-badge ${pratinjauPrioritasEdit.cls}`}>
+                          ● {pratinjauPrioritasEdit.label} ({pratinjauPrioritasEdit.skorTeks}/100)
+                        </span>
+                      </div>
+                      <p>
+                        Waktu: <strong>{pratinjauPrioritasEdit.skorWaktu}</strong> ({pratinjauPrioritasEdit.wWaktu}%) · Lokasi:{' '}
+                        <strong>{pratinjauPrioritasEdit.skorLokasi}</strong> ({pratinjauPrioritasEdit.wLokasi}%
+                        {pratinjauPrioritasEdit.lokasiTersedia ? `, ${pratinjauPrioritasEdit.jarakKm} km` : ', netral'}) · Urgensi:{' '}
+                        <strong>{pratinjauPrioritasEdit.skorUrgensi}</strong> (20%)
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="sambang-field">
+                    <label>Catatan (opsional)</label>
+                    <textarea
+                      className="sambang-textarea"
+                      value={editCatatan}
+                      onChange={(e) => setEditCatatan(e.target.value)}
+                      placeholder="Tambahkan catatan khusus..."
+                      rows={3}
+                    />
+                  </div>
+
+                  {editError && <p className="sambang-error">{editError}</p>}
+                </div>
+
+                <div className="sambang-modal-footer">
+                  <button
+                    type="button"
+                    onClick={() => setShowEditModal(false)}
+                    className="sambang-btn sambang-btn-secondary sambang-btn-sm"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submittingEdit || Boolean(bentrokEdit)}
+                    className="sambang-btn sambang-btn-primary sambang-btn-sm"
+                  >
+                    {submittingEdit ? 'Menyimpan...' : 'Simpan Perubahan'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
         {/* Modal Update Status */}
-        {showStatusModal && selectedDetail && (
+        {showStatusModal && activeDetail && (
           <div className="sambang-modal-backdrop" onClick={() => setShowStatusModal(false)}>
             <div className="sambang-modal-card" onClick={(e) => e.stopPropagation()}>
               <div className="sambang-modal-header">
@@ -788,7 +1627,10 @@ function DaftarKunjungan() {
                     <div className="sambang-field-wrap">
                       <select
                         value={statusToUpdate}
-                        onChange={(e) => setStatusToUpdate(e.target.value)}
+                        onChange={(e) => {
+                          setStatusToUpdate(e.target.value)
+                          setStatusError('')
+                        }}
                         required
                       >
                         <option value="menunggu">Menunggu</option>
@@ -800,6 +1642,44 @@ function DaftarKunjungan() {
                       </select>
                     </div>
                   </div>
+
+                  {statusToUpdate === 'gagal' && (
+                    <>
+                      <div className="sambang-field">
+                        <label>Alasan Kegagalan *</label>
+                        <div className="sambang-field-wrap">
+                          <select
+                            value={alasanPreset}
+                            onChange={(e) => setAlasanPreset(e.target.value)}
+                            required
+                          >
+                            <option value="">-- Pilih alasan kegagalan --</option>
+                            {ALASAN_GAGAL_OPSI.map((opsi) => (
+                              <option key={opsi} value={opsi}>
+                                {opsi}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="sambang-field">
+                        <label>
+                          Detail Tambahan {alasanPreset === 'Lainnya' ? '*' : '(opsional)'}
+                        </label>
+                        <textarea
+                          className="sambang-textarea"
+                          value={alasanDetail}
+                          onChange={(e) => setAlasanDetail(e.target.value)}
+                          placeholder="Tuliskan keterangan singkat penyebab kunjungan gagal..."
+                          rows={3}
+                          required={alasanPreset === 'Lainnya'}
+                        />
+                      </div>
+                    </>
+                  )}
+
+                  {statusError && <p className="sambang-error">{statusError}</p>}
                 </div>
 
                 <div className="sambang-modal-footer">

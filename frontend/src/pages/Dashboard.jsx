@@ -1,24 +1,44 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import Navbar from '../components/Navbar'
 import SambangHousesIllustration from '../components/SambangHousesIllustration'
 import { getAllKunjungan, updateStatusKunjungan } from '../services/kunjunganService'
+import { updateLokasiPetugasSaya } from '../services/masterDataService'
+import { getNotifikasi } from '../services/notifikasiService'
+import { createAuthSocket } from '../services/socket'
+import { getPrioritasInfo, isStatusAktif } from '../utils/prioritasHelper'
+import {
+  ALASAN_GAGAL_OPSI,
+  formatStatusLabel,
+  formatRentangJam,
+  formatTanggalSingkat,
+  formatTanggalJam,
+  isTanggalHariIni,
+  isDalamMingguIni,
+  getNotifikasiStyle,
+} from '../utils/kunjunganHelper'
 import '../styles/Sambang.css'
 import './Dashboard.css'
 
 function Dashboard() {
+  const navigate = useNavigate()
   const [kunjunganList, setKunjunganList] = useState([])
+  const [notifikasiList, setNotifikasiList] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [selectedKunjunganForUpdate, setSelectedKunjunganForUpdate] = useState(null)
   const [newStatus, setNewStatus] = useState('')
+  const [alasanPreset, setAlasanPreset] = useState('')
+  const [alasanDetail, setAlasanDetail] = useState('')
+  const [statusFormError, setStatusFormError] = useState('')
   const [updatingStatus, setUpdatingStatus] = useState(false)
+  const [updatingGps, setUpdatingGps] = useState(false)
+  const [gpsNotice, setGpsNotice] = useState('')
 
   const user = JSON.parse(localStorage.getItem('user') || 'null')
   const isPetugas = user?.role === 'petugas'
-  const userName = user?.nama || (isPetugas ? 'Andi Pratama' : 'Siti Rahayu')
+  const userName = user?.nama || 'Pengguna'
 
-  // Indonesian date formatter
   const todayFormatted = new Intl.DateTimeFormat('id-ID', {
     weekday: 'long',
     day: 'numeric',
@@ -26,11 +46,16 @@ function Dashboard() {
     year: 'numeric',
   }).format(new Date())
 
-  const ambilData = async () => {
+  const muatUlangData = async () => {
     try {
-      const data = await getAllKunjungan()
+      setError('')
+      const [data, notifRes] = await Promise.all([
+        getAllKunjungan(),
+        getNotifikasi(8).catch(() => ({ items: [] })),
+      ])
       setKunjunganList(data || [])
-    } catch (err) {
+      setNotifikasiList(notifRes?.items || [])
+    } catch {
       setError('Gagal memuat data kunjungan.')
     } finally {
       setLoading(false)
@@ -38,43 +63,147 @@ function Dashboard() {
   }
 
   useEffect(() => {
-    ambilData()
+    let aktif = true
+    const muatAwal = async () => {
+      try {
+        const [data, notifRes] = await Promise.all([
+          getAllKunjungan(),
+          getNotifikasi(8).catch(() => ({ items: [] })),
+        ])
+        if (!aktif) return
+        setKunjunganList(data || [])
+        setNotifikasiList(notifRes?.items || [])
+      } catch {
+        if (aktif) setError('Gagal memuat data kunjungan.')
+      } finally {
+        if (aktif) setLoading(false)
+      }
+    }
+    muatAwal()
+
+    const socket = createAuthSocket()
+    const handleRealtimeRefresh = () => {
+      if (aktif) muatAwal()
+    }
+    socket.on('kunjungan:updated', handleRealtimeRefresh)
+    socket.on('notifikasi:baru', handleRealtimeRefresh)
+
+    return () => {
+      aktif = false
+      socket.disconnect()
+    }
   }, [])
+
+  const bukaModalStatus = (kunjungan) => {
+    setSelectedKunjunganForUpdate(kunjungan)
+    setNewStatus(kunjungan.status)
+    setStatusFormError('')
+    if (kunjungan.status === 'gagal' && kunjungan.alasanGagal) {
+      if (ALASAN_GAGAL_OPSI.includes(kunjungan.alasanGagal)) {
+        setAlasanPreset(kunjungan.alasanGagal)
+        setAlasanDetail('')
+      } else {
+        setAlasanPreset('Lainnya')
+        setAlasanDetail(kunjungan.alasanGagal)
+      }
+    } else {
+      setAlasanPreset('')
+      setAlasanDetail('')
+    }
+  }
 
   const handleQuickStatusSubmit = async (e) => {
     e.preventDefault()
     if (!selectedKunjunganForUpdate || !newStatus) return
 
+    let alasanFinal = null
+    if (newStatus === 'gagal') {
+      alasanFinal =
+        alasanPreset === 'Lainnya'
+          ? alasanDetail.trim()
+          : [alasanPreset, alasanDetail.trim()].filter(Boolean).join(' — ')
+      if (!alasanFinal) {
+        setStatusFormError('Mohon pilih atau tuliskan alasan kegagalan kunjungan.')
+        return
+      }
+    }
+
+    setStatusFormError('')
     setUpdatingStatus(true)
     try {
-      await updateStatusKunjungan(selectedKunjunganForUpdate.id, newStatus)
+      await updateStatusKunjungan(selectedKunjunganForUpdate.id, newStatus, alasanFinal)
       setSelectedKunjunganForUpdate(null)
-      ambilData()
+      await muatUlangData()
     } catch (err) {
-      alert('Gagal mengubah status kunjungan.')
+      setStatusFormError(err.response?.data?.pesan || 'Gagal mengubah status kunjungan.')
     } finally {
       setUpdatingStatus(false)
     }
   }
 
-  // Count metrics dynamically
-  const countMenunggu = kunjunganList.filter((k) => k.status === 'menunggu').length
-  const countDalamPerjalanan = kunjunganList.filter((k) => k.status === 'dalam_perjalanan' || k.status === 'tiba').length
-  const countSelesai = kunjunganList.filter((k) => k.status === 'selesai').length
-  const countPrioritasTinggi = kunjunganList.filter((k) => k.skorPrioritas && Number(k.skorPrioritas) >= 70).length
+  const handleUpdateLokasiSaya = () => {
+    if (!navigator.geolocation) {
+      setError('Browser Anda tidak mendukung layanan lokasi GPS.')
+      return
+    }
+    setError('')
+    setGpsNotice('')
+    setUpdatingGps(true)
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const lat = Number(pos.coords.latitude.toFixed(6))
+          const lon = Number(pos.coords.longitude.toFixed(6))
+          await updateLokasiPetugasSaya(lat, lon)
+          setGpsNotice(`Lokasi GPS diperbarui (${lat}, ${lon}). Skor prioritas jarak telah dihitung ulang.`)
+          await muatUlangData()
+        } catch (err) {
+          setError(err.response?.data?.pesan || 'Gagal menyimpan lokasi GPS ke server.')
+        } finally {
+          setUpdatingGps(false)
+        }
+      },
+      () => {
+        setError('Gagal mengambil lokasi GPS. Pastikan izin lokasi browser aktif.')
+        setUpdatingGps(false)
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    )
+  }
 
-  // Filter today's tasks
-  const kunjunganHariIni = kunjunganList.slice(0, 5)
+  // Metrik real-time 100% dari data aktual (tanpa angka dummy)
+  const countMenunggu = kunjunganList.filter(
+    (k) => k.status === 'menunggu' || k.status === 'dijadwalkan'
+  ).length
+  const countDalamPerjalanan = kunjunganList.filter(
+    (k) => k.status === 'dalam_perjalanan' || k.status === 'tiba'
+  ).length
+  const countSelesaiTotal = kunjunganList.filter((k) => k.status === 'selesai').length
+  const countSelesaiHariIni = kunjunganList.filter(
+    (k) => k.status === 'selesai' && isTanggalHariIni(k.updatedAt || k.jadwalMulai)
+  ).length
+  const countPrioritasTinggi = kunjunganList.filter(
+    (k) => isStatusAktif(k.status) && getPrioritasInfo(k).kategori === 'Tinggi'
+  ).length
+  const countTugasHariIni = kunjunganList.filter((k) => isTanggalHariIni(k.jadwalMulai)).length
+  const countAktif = kunjunganList.filter((k) => isStatusAktif(k.status)).length
+  const countMingguIni = kunjunganList.filter((k) => isDalamMingguIni(k.jadwalMulai)).length
 
-  // Next upcoming visit for petugas
-  const nextVisit = kunjunganList.find((k) => k.status === 'dalam_perjalanan' || k.status === 'menunggu' || k.status === 'dijadwalkan') || kunjunganList[0]
+  // Tabel ringkasan admin: kunjungan aktif prioritas teratas & jadwal hari ini (maks 5)
+  const kunjunganRingkasan = kunjunganList
+    .filter((k) => isStatusAktif(k.status) || isTanggalHariIni(k.jadwalMulai))
+    .slice(0, 5)
+
+  // Kunjungan berikutnya untuk petugas (otomatis prioritas tertinggi dari status aktif)
+  const nextVisit = kunjunganList.find((k) => isStatusAktif(k.status)) || null
+  const nextVisitPrio = nextVisit ? getPrioritasInfo(nextVisit) : null
 
   return (
     <div className="dashboard-page">
       <Navbar />
 
       <main className="dashboard-content-wrapper">
-        {/* Top Header & Greeting (Mockup 08 & 11) */}
+        {/* Top Header & Greeting */}
         <section className="dashboard-hero-header">
           <div className="greeting-copy">
             <h1 className="greeting-title">
@@ -82,25 +211,45 @@ function Dashboard() {
             </h1>
             <p className="greeting-subtitle">
               {isPetugas
-                ? 'Semangat! Berikut tugas dan kunjungan hari ini.'
-                : 'Semoga hari ini berjalan lancar. Berikut ringkasan kunjungan lapangan.'}
+                ? 'Semangat! Berikut daftar tugas kunjungan berdasarkan urutan prioritas.'
+                : 'Semoga hari ini berjalan lancar. Berikut ringkasan kunjungan lapangan aktual.'}
             </p>
           </div>
 
-          <div className="dashboard-date-badge">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-              <line x1="16" y1="2" x2="16" y2="6" />
-              <line x1="8" y1="2" x2="8" y2="6" />
-              <line x1="3" y1="10" x2="21" y2="10" />
-            </svg>
-            <span>{todayFormatted}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            {isPetugas && (
+              <button
+                type="button"
+                onClick={handleUpdateLokasiSaya}
+                disabled={updatingGps}
+                className="sambang-btn sambang-btn-secondary sambang-btn-sm"
+              >
+                {updatingGps ? 'Memperbarui GPS...' : 'Perbarui Lokasi GPS'}
+              </button>
+            )}
+            <div className="dashboard-date-badge">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                <line x1="16" y1="2" x2="16" y2="6" />
+                <line x1="8" y1="2" x2="8" y2="6" />
+                <line x1="3" y1="10" x2="21" y2="10" />
+              </svg>
+              <span>{todayFormatted}</span>
+            </div>
           </div>
         </section>
 
+        {gpsNotice && (
+          <div className="sambang-note">
+            <span className="sambang-note-icon">✓</span>
+            <p>{gpsNotice}</p>
+          </div>
+        )}
+
+        {error && <p className="sambang-error">{error}</p>}
+
         {/* 4 Stat Cards */}
         {isPetugas ? (
-          /* Petugas Stats (Mockup 11) */
           <section className="dashboard-stats-grid">
             <div className="sambang-stat-card">
               <div className="stat-icon-wrap blue">
@@ -110,9 +259,9 @@ function Dashboard() {
                 </svg>
               </div>
               <div className="stat-copy">
-                <span className="stat-label">Tugas Hari Ini</span>
-                <span className="stat-number">{kunjunganList.length || 5}</span>
-                <span className="stat-sub">Total kunjungan</span>
+                <span className="stat-label">Tugas Aktif</span>
+                <span className="stat-number">{countAktif}</span>
+                <span className="stat-sub">{countTugasHariIni} terjadwal hari ini</span>
               </div>
             </div>
 
@@ -124,8 +273,8 @@ function Dashboard() {
                 </svg>
               </div>
               <div className="stat-copy">
-                <span className="stat-label">Dalam Perjalanan</span>
-                <span className="stat-number">{countDalamPerjalanan || 2}</span>
+                <span className="stat-label">Dalam Perjalanan / Tiba</span>
+                <span className="stat-number">{countDalamPerjalanan}</span>
                 <span className="stat-sub">Sedang bertugas</span>
               </div>
             </div>
@@ -137,9 +286,9 @@ function Dashboard() {
                 </svg>
               </div>
               <div className="stat-copy">
-                <span className="stat-label">Selesai Hari Ini</span>
-                <span className="stat-number">{countSelesai || 3}</span>
-                <span className="stat-sub">Terselesaikan</span>
+                <span className="stat-label">Selesai</span>
+                <span className="stat-number">{countSelesaiTotal}</span>
+                <span className="stat-sub">{countSelesaiHariIni} selesai hari ini</span>
               </div>
             </div>
 
@@ -150,14 +299,13 @@ function Dashboard() {
                 </svg>
               </div>
               <div className="stat-copy">
-                <span className="stat-label">Total Minggu Ini</span>
-                <span className="stat-number">18</span>
-                <span className="stat-sub">Kunjungan</span>
+                <span className="stat-label">Jadwal Minggu Ini</span>
+                <span className="stat-number">{countMingguIni}</span>
+                <span className="stat-sub">Total {kunjunganList.length} kunjungan</span>
               </div>
             </div>
           </section>
         ) : (
-          /* Admin Stats (Mockup 08) */
           <section className="dashboard-stats-grid">
             <div className="sambang-stat-card">
               <div className="stat-icon-wrap blue">
@@ -167,10 +315,10 @@ function Dashboard() {
                 </svg>
               </div>
               <div className="stat-copy">
-                <span className="stat-label">Menunggu</span>
-                <span className="stat-number">{countMenunggu || 12}</span>
+                <span className="stat-label">Menunggu / Dijadwalkan</span>
+                <span className="stat-number">{countMenunggu}</span>
                 <span className="stat-sub">
-                  <span style={{ color: '#2463d5' }}>●</span> Belum dimulai
+                  <span style={{ color: '#2463d5' }}>●</span> Belum berangkat
                 </span>
               </div>
             </div>
@@ -185,8 +333,8 @@ function Dashboard() {
                 </svg>
               </div>
               <div className="stat-copy">
-                <span className="stat-label">Dalam Perjalanan</span>
-                <span className="stat-number">{countDalamPerjalanan || 4}</span>
+                <span className="stat-label">Dalam Perjalanan / Tiba</span>
+                <span className="stat-number">{countDalamPerjalanan}</span>
                 <span className="stat-sub">
                   <span style={{ color: '#f59e0b' }}>●</span> Sedang bertugas
                 </span>
@@ -201,10 +349,10 @@ function Dashboard() {
                 </svg>
               </div>
               <div className="stat-copy">
-                <span className="stat-label">Selesai Hari Ini</span>
-                <span className="stat-number">{countSelesai || 28}</span>
+                <span className="stat-label">Selesai</span>
+                <span className="stat-number">{countSelesaiTotal}</span>
                 <span className="stat-sub">
-                  <span style={{ color: '#10b981' }}>●</span> Terselesaikan
+                  <span style={{ color: '#10b981' }}>●</span> {countSelesaiHariIni} selesai hari ini
                 </span>
               </div>
             </div>
@@ -219,33 +367,35 @@ function Dashboard() {
               </div>
               <div className="stat-copy">
                 <span className="stat-label">Prioritas Tinggi</span>
-                <span className="stat-number">{countPrioritasTinggi || 2}</span>
+                <span className="stat-number">{countPrioritasTinggi}</span>
                 <span className="stat-sub">
-                  <span style={{ color: '#ef4444' }}>●</span> Perlu perhatian
+                  <span style={{ color: '#ef4444' }}>●</span> Skor aktif ≥ 70
                 </span>
               </div>
             </div>
           </section>
         )}
 
-        {/* Petugas Featured Card: Kunjungan Berikutnya (Mockup 11) */}
+        {/* Petugas Featured Card: Kunjungan Berikutnya */}
         {isPetugas && nextVisit && (
           <section className="dashboard-featured-visit sambang-card">
             <div className="featured-visit-content">
-              <span className="featured-badge-title">Kunjungan Berikutnya</span>
+              <span className="featured-badge-title">Kunjungan Prioritas Berikutnya</span>
               <div className="featured-client-row">
                 <strong className="featured-ticket-client">
-                  {nextVisit.kodeTiket} · {nextVisit.klien?.nama || 'Budi Santoso'}
+                  {nextVisit.kodeTiket} · {nextVisit.klien?.nama || '-'}
                 </strong>
               </div>
 
               <div className="featured-service-row">
                 <span className="featured-service-name">
-                  {nextVisit.jenisLayanan?.namaLayanan || 'Kunjungan Perawat'}
+                  {nextVisit.jenisLayanan?.namaLayanan || '-'}
                 </span>
-                <span className="sambang-badge badge-prioritas-tinggi">
-                  ● Prioritas Tinggi
-                </span>
+                {nextVisitPrio && (
+                  <span className={`sambang-badge ${nextVisitPrio.cls}`}>
+                    ● Prioritas {nextVisitPrio.label} ({nextVisitPrio.skorTeks})
+                  </span>
+                )}
               </div>
 
               <div className="featured-meta-row">
@@ -254,34 +404,34 @@ function Dashboard() {
                     <circle cx="12" cy="12" r="10" />
                     <polyline points="12 6 12 12 16 14" />
                   </svg>
-                  09:00 - 10:00
+                  {formatTanggalSingkat(nextVisit.jadwalMulai)} ·{' '}
+                  {formatRentangJam(nextVisit.jadwalMulai, nextVisit.jenisLayanan?.estimasiDurasi)}
                 </span>
                 <span className="featured-meta-item">
                   <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2">
                     <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
                     <circle cx="12" cy="10" r="3" />
                   </svg>
-                  {nextVisit.klien?.alamat || 'Jl. Melati No. 12, Bandung'}
+                  {nextVisit.klien?.alamat || 'Alamat belum tersedia'}
                 </span>
               </div>
 
               <div className="featured-action-buttons">
-                <a
-                  href={`tel:${nextVisit.klien?.noTelepon || '081234567890'}`}
-                  className="sambang-btn sambang-btn-success sambang-btn-sm"
-                >
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
-                  </svg>
-                  <span>Hubungi Klien</span>
-                </a>
+                {nextVisit.klien?.noTelepon && (
+                  <a
+                    href={`tel:${nextVisit.klien.noTelepon}`}
+                    className="sambang-btn sambang-btn-success sambang-btn-sm"
+                  >
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+                    </svg>
+                    <span>Hubungi Klien</span>
+                  </a>
+                )}
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedKunjunganForUpdate(nextVisit)
-                    setNewStatus(nextVisit.status)
-                  }}
+                  onClick={() => bukaModalStatus(nextVisit)}
                   className="sambang-btn sambang-btn-primary sambang-btn-sm"
                 >
                   Update Status
@@ -295,7 +445,7 @@ function Dashboard() {
           </section>
         )}
 
-        {/* Menu Cepat (Quick Menu) for Admin (Mockup 08) */}
+        {/* Menu Cepat (Quick Menu) for Admin */}
         {!isPetugas && (
           <section className="dashboard-section-block">
             <h2 className="section-block-title">Menu Cepat</h2>
@@ -363,7 +513,7 @@ function Dashboard() {
           </section>
         )}
 
-        {/* Bottom Section: Table + Activity Feed (Mockup 08) OR Petugas Task Table (Mockup 11) */}
+        {/* Bottom Section: Table + Activity Feed OR Petugas Task Table */}
         {isPetugas ? (
           <section className="dashboard-section-block">
             <h2 className="section-block-title">Tugas Saya</h2>
@@ -374,59 +524,72 @@ function Dashboard() {
                     <th>No</th>
                     <th>Nama Klien</th>
                     <th>Jenis Layanan</th>
-                    <th>Waktu</th>
+                    <th>Jadwal</th>
+                    <th>Prioritas</th>
                     <th>Status</th>
                     <th>Kontak</th>
                     <th>Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {kunjunganList.map((k, idx) => (
-                    <tr key={k.id}>
-                      <td>{idx + 1}</td>
-                      <td>
-                        <strong>{k.klien?.nama || 'Budi Santoso'}</strong>
-                      </td>
-                      <td>{k.jenisLayanan?.namaLayanan || 'Kunjungan Perawat'}</td>
-                      <td>
-                        {new Date(k.jadwalMulai).toLocaleTimeString('id-ID', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </td>
-                      <td>
-                        <span className={`sambang-badge badge-${k.status}`}>
-                          {k.status.replace('_', ' ')}
-                        </span>
-                      </td>
-                      <td>
-                        <a
-                          href={`tel:${k.klien?.noTelepon || '081234567890'}`}
-                          className="sambang-btn-icon"
-                          title="Telepon Klien"
-                        >
-                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
-                          </svg>
-                        </a>
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedKunjunganForUpdate(k)
-                            setNewStatus(k.status)
-                          }}
-                          className="sambang-btn sambang-btn-secondary sambang-btn-sm"
-                        >
-                          Update
-                        </button>
+                  {loading ? (
+                    <tr>
+                      <td colSpan="8" style={{ textAlign: 'center', padding: '24px' }}>
+                        Memuat data kunjungan...
                       </td>
                     </tr>
-                  ))}
-                  {kunjunganList.length === 0 && (
+                  ) : (
+                    kunjunganList.map((k, idx) => {
+                      const prio = getPrioritasInfo(k)
+                      return (
+                        <tr key={k.id}>
+                          <td>{idx + 1}</td>
+                          <td>
+                            <strong>{k.klien?.nama || '-'}</strong>
+                          </td>
+                          <td>{k.jenisLayanan?.namaLayanan || '-'}</td>
+                          <td>{formatTanggalJam(k.jadwalMulai)}</td>
+                          <td>
+                            <span className={`sambang-badge ${prio.cls}`}>
+                              {prio.label} · {prio.skorTeks}
+                            </span>
+                          </td>
+                          <td>
+                            <span className={`sambang-badge badge-${k.status}`}>
+                              {formatStatusLabel(k.status)}
+                            </span>
+                          </td>
+                          <td>
+                            {k.klien?.noTelepon ? (
+                              <a
+                                href={`tel:${k.klien.noTelepon}`}
+                                className="sambang-btn-icon"
+                                title={`Telepon ${k.klien.noTelepon}`}
+                              >
+                                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
+                                  <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+                                </svg>
+                              </a>
+                            ) : (
+                              '-'
+                            )}
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              onClick={() => bukaModalStatus(k)}
+                              className="sambang-btn sambang-btn-secondary sambang-btn-sm"
+                            >
+                              Update
+                            </button>
+                          </td>
+                        </tr>
+                      )
+                    })
+                  )}
+                  {!loading && kunjunganList.length === 0 && (
                     <tr>
-                      <td colSpan="7" style={{ textAlign: 'center', padding: '24px' }}>
+                      <td colSpan="8" style={{ textAlign: 'center', padding: '24px' }}>
                         Tidak ada tugas kunjungan saat ini.
                       </td>
                     </tr>
@@ -437,10 +600,10 @@ function Dashboard() {
           </section>
         ) : (
           <div className="dashboard-two-cols-grid">
-            {/* Left Col: Kunjungan Hari Ini */}
+            {/* Left Col: Kunjungan Aktif & Prioritas Teratas */}
             <section className="dashboard-card-panel sambang-card">
               <div className="card-panel-header">
-                <h3>Kunjungan Hari Ini</h3>
+                <h3>Kunjungan Aktif &amp; Prioritas Teratas</h3>
                 <Link to="/kunjungan" className="panel-action-link">
                   <span>Lihat Semua Kunjungan</span>
                   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2">
@@ -456,37 +619,49 @@ function Dashboard() {
                       <th>No</th>
                       <th>Nama Klien</th>
                       <th>Jenis Layanan</th>
-                      <th>Waktu</th>
+                      <th>Jadwal</th>
+                      <th>Prioritas</th>
                       <th>Status</th>
                       <th>Petugas</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {kunjunganHariIni.map((k, idx) => (
-                      <tr key={k.id}>
-                        <td>{idx + 1}</td>
-                        <td>
-                          <strong>{k.klien?.nama}</strong>
-                        </td>
-                        <td>{k.jenisLayanan?.namaLayanan}</td>
-                        <td>
-                          {new Date(k.jadwalMulai).toLocaleTimeString('id-ID', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </td>
-                        <td>
-                          <span className={`sambang-badge badge-${k.status}`}>
-                            {k.status.replace('_', ' ')}
-                          </span>
-                        </td>
-                        <td>{k.petugas?.user?.nama || 'Siti Perawat'}</td>
-                      </tr>
-                    ))}
-                    {kunjunganHariIni.length === 0 && (
+                    {loading ? (
                       <tr>
-                        <td colSpan="6" style={{ textAlign: 'center', padding: '24px' }}>
-                          Belum ada jadwal kunjungan hari ini.
+                        <td colSpan="7" style={{ textAlign: 'center', padding: '24px' }}>
+                          Memuat data kunjungan...
+                        </td>
+                      </tr>
+                    ) : (
+                      kunjunganRingkasan.map((k, idx) => {
+                        const prio = getPrioritasInfo(k)
+                        return (
+                          <tr key={k.id}>
+                            <td>{idx + 1}</td>
+                            <td>
+                              <strong>{k.klien?.nama || '-'}</strong>
+                            </td>
+                            <td>{k.jenisLayanan?.namaLayanan || '-'}</td>
+                            <td>{formatTanggalJam(k.jadwalMulai)}</td>
+                            <td>
+                              <span className={`sambang-badge ${prio.cls}`}>
+                                {prio.label} · {prio.skorTeks}
+                              </span>
+                            </td>
+                            <td>
+                              <span className={`sambang-badge badge-${k.status}`}>
+                                {formatStatusLabel(k.status)}
+                              </span>
+                            </td>
+                            <td>{k.petugas?.user?.nama || 'Belum Ditugaskan'}</td>
+                          </tr>
+                        )
+                      })
+                    )}
+                    {!loading && kunjunganRingkasan.length === 0 && (
+                      <tr>
+                        <td colSpan="7" style={{ textAlign: 'center', padding: '24px' }}>
+                          Belum ada kunjungan aktif saat ini.
                         </td>
                       </tr>
                     )}
@@ -495,71 +670,60 @@ function Dashboard() {
               </div>
             </section>
 
-            {/* Right Col: Aktivitas Terbaru (Mockup 08) */}
+            {/* Right Col: Aktivitas Terbaru (langsung dari tabel notifikasi nyata) */}
             <section className="dashboard-card-panel sambang-card">
               <div className="card-panel-header">
                 <h3>Aktivitas Terbaru</h3>
               </div>
 
               <div className="dashboard-activity-timeline">
-                <div className="activity-item">
-                  <div className="activity-icon-dot blue">
-                    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.5">
-                      <line x1="12" y1="5" x2="12" y2="19" />
-                      <line x1="5" y1="12" x2="19" y2="12" />
-                    </svg>
-                  </div>
-                  <div className="activity-details">
-                    <p className="activity-text">
-                      <strong>Siti Rahayu</strong> menambahkan klien baru
-                    </p>
-                    <span className="activity-sub">Budi Santoso · 10:24</span>
-                  </div>
-                </div>
+                {notifikasiList.map((item) => {
+                  const style = getNotifikasiStyle(item.jenisNotifikasi)
+                  const dotClass = style.dotCls === 'orange' ? 'purple' : style.dotCls
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() =>
+                        item.kunjunganId &&
+                        navigate('/kunjungan', {
+                          state: { openKunjunganId: item.kunjunganId, notifId: item.id },
+                        })
+                      }
+                      className="activity-item"
+                      style={{ cursor: item.kunjunganId ? 'pointer' : 'default' }}
+                    >
+                      <div className={`activity-icon-dot ${dotClass}`}>
+                        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.5">
+                          {item.jenisNotifikasi === 'kunjungan_selesai' ? (
+                            <polyline points="20 6 9 17 4 12" />
+                          ) : item.jenisNotifikasi === 'kunjungan_gagal' ? (
+                            <>
+                              <circle cx="12" cy="12" r="10" />
+                              <line x1="12" y1="8" x2="12" y2="12" />
+                            </>
+                          ) : (
+                            <>
+                              <circle cx="12" cy="12" r="10" />
+                              <polyline points="12 6 12 12 16 14" />
+                            </>
+                          )}
+                        </svg>
+                      </div>
+                      <div className="activity-details">
+                        <p className="activity-text">{item.pesan}</p>
+                        <span className="activity-sub">
+                          {style.label} · {formatTanggalJam(item.createdAt)}
+                        </span>
+                      </div>
+                    </div>
+                  )
+                })}
 
-                <div className="activity-item">
-                  <div className="activity-icon-dot purple">
-                    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.5">
-                      <polyline points="23 4 23 10 17 10" />
-                      <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-                    </svg>
-                  </div>
-                  <div className="activity-details">
-                    <p className="activity-text">
-                      <strong>Andi Pratama</strong> mengubah jadwal kunjungan
-                    </p>
-                    <span className="activity-sub">Rina Wulandari · 09:15</span>
-                  </div>
-                </div>
-
-                <div className="activity-item">
-                  <div className="activity-icon-dot teal">
-                    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.5">
-                      <polyline points="20 6 9 17 4 12" />
-                    </svg>
-                  </div>
-                  <div className="activity-details">
-                    <p className="activity-text">
-                      <strong>Dewi Lestari</strong> menyelesaikan kunjungan
-                    </p>
-                    <span className="activity-sub">Agus Setiawan · 08:42</span>
-                  </div>
-                </div>
-
-                <div className="activity-item">
-                  <div className="activity-icon-dot red">
-                    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.5">
-                      <circle cx="12" cy="12" r="10" />
-                      <line x1="12" y1="8" x2="12" y2="12" />
-                    </svg>
-                  </div>
-                  <div className="activity-details">
-                    <p className="activity-text">
-                      <strong>Budi Santoso</strong> ditugaskan ke kunjungan
-                    </p>
-                    <span className="activity-sub">Tina Marlina · 08:10</span>
-                  </div>
-                </div>
+                {!loading && notifikasiList.length === 0 && (
+                  <p style={{ margin: 0, fontSize: '13px', color: 'var(--sambang-muted)' }}>
+                    Belum ada log aktivitas tercatat.
+                  </p>
+                )}
               </div>
             </section>
           </div>
@@ -586,7 +750,7 @@ function Dashboard() {
                     <label>Kode Tiket &amp; Klien</label>
                     <div className="status-kunjungan-summary">
                       <strong>{selectedKunjunganForUpdate.kodeTiket}</strong>
-                      <span> · {selectedKunjunganForUpdate.klien?.nama}</span>
+                      <span> · {selectedKunjunganForUpdate.klien?.nama || '-'}</span>
                     </div>
                   </div>
 
@@ -595,7 +759,10 @@ function Dashboard() {
                     <div className="sambang-field-wrap">
                       <select
                         value={newStatus}
-                        onChange={(e) => setNewStatus(e.target.value)}
+                        onChange={(e) => {
+                          setNewStatus(e.target.value)
+                          setStatusFormError('')
+                        }}
                         required
                       >
                         <option value="menunggu">Menunggu</option>
@@ -607,6 +774,44 @@ function Dashboard() {
                       </select>
                     </div>
                   </div>
+
+                  {newStatus === 'gagal' && (
+                    <>
+                      <div className="sambang-field">
+                        <label>Alasan Kegagalan *</label>
+                        <div className="sambang-field-wrap">
+                          <select
+                            value={alasanPreset}
+                            onChange={(e) => setAlasanPreset(e.target.value)}
+                            required
+                          >
+                            <option value="">-- Pilih alasan kegagalan --</option>
+                            {ALASAN_GAGAL_OPSI.map((opsi) => (
+                              <option key={opsi} value={opsi}>
+                                {opsi}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="sambang-field">
+                        <label>
+                          Detail Tambahan {alasanPreset === 'Lainnya' ? '*' : '(opsional)'}
+                        </label>
+                        <textarea
+                          className="sambang-textarea"
+                          value={alasanDetail}
+                          onChange={(e) => setAlasanDetail(e.target.value)}
+                          placeholder="Tuliskan keterangan singkat penyebab kunjungan gagal..."
+                          rows={3}
+                          required={alasanPreset === 'Lainnya'}
+                        />
+                      </div>
+                    </>
+                  )}
+
+                  {statusFormError && <p className="sambang-error">{statusFormError}</p>}
                 </div>
 
                 <div className="sambang-modal-footer">

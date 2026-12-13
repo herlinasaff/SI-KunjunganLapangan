@@ -22,7 +22,7 @@ function KelolaKualifikasi() {
     try {
       const data = await getAllKualifikasi()
       setList(data || [])
-    } catch (err) {
+    } catch {
       setError('Gagal mengambil data kualifikasi')
     } finally {
       setLoading(false)
@@ -30,7 +30,21 @@ function KelolaKualifikasi() {
   }
 
   useEffect(() => {
-    ambilData()
+    let aktif = true
+    const muatAwal = async () => {
+      try {
+        const data = await getAllKualifikasi()
+        if (aktif) setList(data || [])
+      } catch {
+        if (aktif) setError('Gagal mengambil data kualifikasi')
+      } finally {
+        if (aktif) setLoading(false)
+      }
+    }
+    muatAwal()
+    return () => {
+      aktif = false
+    }
   }, [])
 
   const resetForm = () => {

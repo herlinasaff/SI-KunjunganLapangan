@@ -1,6 +1,6 @@
 const express = require('express')
 const router = express.Router()
-const verifyToken = require('../middleware/authMiddleware')
+const { verifyToken, requireRole } = require('../middleware/authMiddleware')
 
 const {
   createJenisLayanan,
@@ -8,12 +8,12 @@ const {
   getJenisLayananById,
   updateJenisLayanan,
   deleteJenisLayanan
-} = require('../controllers/JenisLayananController')
+} = require('../controllers/jenisLayananController')
 
-router.post('/jenis-layanan', verifyToken, createJenisLayanan)
+router.post('/jenis-layanan', verifyToken, requireRole('admin'), createJenisLayanan)
 router.get('/jenis-layanan', verifyToken, getAllJenisLayanan)
 router.get('/jenis-layanan/:id', verifyToken, getJenisLayananById)
-router.put('/jenis-layanan/:id', verifyToken, updateJenisLayanan)
-router.delete('/jenis-layanan/:id', verifyToken, deleteJenisLayanan)
+router.put('/jenis-layanan/:id', verifyToken, requireRole('admin'), updateJenisLayanan)
+router.delete('/jenis-layanan/:id', verifyToken, requireRole('admin'), deleteJenisLayanan)
 
 module.exports = router

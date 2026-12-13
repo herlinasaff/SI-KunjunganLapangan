@@ -18,9 +18,11 @@ function KelolaJenisLayanan() {
 
   const [namaLayanan, setNamaLayanan] = useState('')
   const [estimasiDurasi, setEstimasiDurasi] = useState('')
-  const [bobotWaktu, setBobotWaktu] = useState('0.5')
-  const [bobotLokasi, setBobotLokasi] = useState('0.5')
+  const [bobotWaktu, setBobotWaktu] = useState('0.50')
+  const [bobotLokasi, setBobotLokasi] = useState('0.50')
   const [kualifikasiId, setKualifikasiId] = useState('')
+  const [templateChecklist, setTemplateChecklist] = useState([])
+  const [itemChecklistBaru, setItemChecklistBaru] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
   const [editId, setEditId] = useState(null)
@@ -33,7 +35,7 @@ function KelolaJenisLayanan() {
       ])
       setList(jenisLayanan || [])
       setKualifikasiList(kualifikasi || [])
-    } catch (err) {
+    } catch {
       setError('Gagal mengambil data')
     } finally {
       setLoading(false)
@@ -41,39 +43,110 @@ function KelolaJenisLayanan() {
   }
 
   useEffect(() => {
-    ambilData()
+    let aktif = true
+    const muatAwal = async () => {
+      try {
+        const [jenisLayanan, kualifikasi] = await Promise.all([
+          getAllJenisLayanan(),
+          getAllKualifikasi()
+        ])
+        if (!aktif) return
+        setList(jenisLayanan || [])
+        setKualifikasiList(kualifikasi || [])
+      } catch {
+        if (aktif) setError('Gagal mengambil data')
+      } finally {
+        if (aktif) setLoading(false)
+      }
+    }
+    muatAwal()
+    return () => {
+      aktif = false
+    }
   }, [])
 
   const resetForm = () => {
     setEditId(null)
     setNamaLayanan('')
     setEstimasiDurasi('')
-    setBobotWaktu('0.5')
-    setBobotLokasi('0.5')
+    setBobotWaktu('0.50')
+    setBobotLokasi('0.50')
     setKualifikasiId('')
+    setTemplateChecklist([])
+    setItemChecklistBaru('')
   }
+
+  const handleTambahChecklist = () => {
+    const teks = itemChecklistBaru.trim()
+    if (!teks) return
+    setTemplateChecklist((prev) => [...prev, teks])
+    setItemChecklistBaru('')
+  }
+
+  const handleHapusChecklist = (index) => {
+    setTemplateChecklist((prev) => prev.filter((_, idx) => idx !== index))
+  }
+
+  const handleBobotWaktuChange = (val) => {
+    setBobotWaktu(val)
+    const num = parseFloat(val)
+    if (Number.isFinite(num) && num >= 0 && num <= 1) {
+      setBobotLokasi((1 - num).toFixed(2))
+    }
+  }
+
+  const handleBobotLokasiChange = (val) => {
+    setBobotLokasi(val)
+    const num = parseFloat(val)
+    if (Number.isFinite(num) && num >= 0 && num <= 1) {
+      setBobotWaktu((1 - num).toFixed(2))
+    }
+  }
+
+  const totalBobot = (parseFloat(bobotWaktu) || 0) + (parseFloat(bobotLokasi) || 0)
+  const bobotValid =
+    Number.isFinite(parseFloat(bobotWaktu)) &&
+    Number.isFinite(parseFloat(bobotLokasi)) &&
+    parseFloat(bobotWaktu) >= 0 &&
+    parseFloat(bobotWaktu) <= 1 &&
+    parseFloat(bobotLokasi) >= 0 &&
+    parseFloat(bobotLokasi) <= 1 &&
+    Math.abs(totalBobot - 1) <= 0.001
 
   const handleEditClick = (item) => {
     setEditId(item.id)
     setNamaLayanan(item.namaLayanan)
     setEstimasiDurasi(item.estimasiDurasi)
-    setBobotWaktu(item.bobotWaktu)
-    setBobotLokasi(item.bobotLokasi)
+    setBobotWaktu(Number(item.bobotWaktu).toFixed(2))
+    setBobotLokasi(Number(item.bobotLokasi).toFixed(2))
     setKualifikasiId(item.kualifikasiId)
+    setTemplateChecklist(Array.isArray(item.templateChecklist) ? item.templateChecklist : [])
+    setItemChecklistBaru('')
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
-    setSubmitting(true)
     setError('')
+
+    if (!bobotValid) {
+      setError('Total bobot waktu + bobot lokasi harus tepat 1.00 (masing-masing antara 0.00 dan 1.00).')
+      return
+    }
+
+    setSubmitting(true)
+
+    const checklistFinal = itemChecklistBaru.trim()
+      ? [...templateChecklist, itemChecklistBaru.trim()]
+      : templateChecklist
 
     const data = {
       namaLayanan,
       estimasiDurasi: parseInt(estimasiDurasi),
-      bobotWaktu: parseFloat(bobotWaktu),
-      bobotLokasi: parseFloat(bobotLokasi),
-      kualifikasiId: parseInt(kualifikasiId)
+      bobotWaktu: Number(parseFloat(bobotWaktu).toFixed(2)),
+      bobotLokasi: Number(parseFloat(bobotLokasi).toFixed(2)),
+      kualifikasiId: parseInt(kualifikasiId),
+      templateChecklist: checklistFinal.length > 0 ? checklistFinal : null
     }
 
     try {
@@ -172,16 +245,16 @@ function KelolaJenisLayanan() {
             </div>
 
             <div className="sambang-field">
-              <label>Bobot Waktu (0-1) / Bobot Lokasi (0-1)</label>
+              <label>Bobot Waktu (0–1) / Bobot Lokasi (0–1) *</label>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <div className="sambang-field-wrap" style={{ flex: 1 }}>
                   <input
                     type="number"
-                    step="0.1"
+                    step="0.05"
                     min="0"
                     max="1"
                     value={bobotWaktu}
-                    onChange={(e) => setBobotWaktu(e.target.value)}
+                    onChange={(e) => handleBobotWaktuChange(e.target.value)}
                     placeholder="Waktu"
                     required
                   />
@@ -189,11 +262,11 @@ function KelolaJenisLayanan() {
                 <div className="sambang-field-wrap" style={{ flex: 1 }}>
                   <input
                     type="number"
-                    step="0.1"
+                    step="0.05"
                     min="0"
                     max="1"
                     value={bobotLokasi}
-                    onChange={(e) => setBobotLokasi(e.target.value)}
+                    onChange={(e) => handleBobotLokasiChange(e.target.value)}
                     placeholder="Lokasi"
                     required
                   />
@@ -202,9 +275,76 @@ function KelolaJenisLayanan() {
             </div>
           </div>
 
-          <p style={{ margin: 0, fontSize: '12px', color: 'var(--sambang-muted)' }}>
-            Catatan: Bobot waktu + bobot lokasi sebaiknya berjumlah 1.0.
-          </p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <span className={`sambang-badge ${bobotValid ? 'badge-selesai' : 'badge-gagal'}`}>
+              Total Bobot: {totalBobot.toFixed(2)} {bobotValid ? '(Valid)' : '(Harus 1.00)'}
+            </span>
+            <span style={{ fontSize: '12px', color: 'var(--sambang-muted)' }}>
+              Bobot waktu + lokasi otomatis diseimbangkan ke 1.00. Mengubah bobot akan menghitung ulang prioritas kunjungan aktif terkait.
+            </span>
+          </div>
+
+          {/* Template Checklist Lintas Sektor */}
+          <div className="sambang-field">
+            <label>Template Checklist Laporan Kunjungan (opsional)</label>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <div className="sambang-field-wrap" style={{ flex: 1 }}>
+                <input
+                  type="text"
+                  placeholder="Contoh: Cek tekanan darah / Periksa segel meteran PLN..."
+                  value={itemChecklistBaru}
+                  onChange={(e) => setItemChecklistBaru(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      handleTambahChecklist()
+                    }
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleTambahChecklist}
+                className="sambang-btn sambang-btn-secondary sambang-btn-sm"
+                style={{ whiteSpace: 'nowrap' }}
+              >
+                + Tambah Item
+              </button>
+            </div>
+
+            {templateChecklist.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '6px' }}>
+                {templateChecklist.map((item, idx) => (
+                  <div
+                    key={`${item}-${idx}`}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      padding: '8px 12px',
+                      background: '#f8fafc',
+                      border: '1px solid var(--sambang-border)',
+                      borderRadius: '8px',
+                      fontSize: '12.5px',
+                    }}
+                  >
+                    <span>
+                      <strong>{idx + 1}.</strong> {item}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleHapusChecklist(idx)}
+                      style={{ border: 0, background: 'transparent', color: '#ef4444', fontWeight: 700, cursor: 'pointer' }}
+                      aria-label="Hapus item checklist"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           {error && <p className="sambang-error">{error}</p>}
 
@@ -239,13 +379,14 @@ function KelolaJenisLayanan() {
                 <th>Kualifikasi</th>
                 <th>Durasi</th>
                 <th>Bobot Waktu / Lokasi</th>
+                <th>Checklist</th>
                 <th>Aksi</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="6" style={{ textAlign: 'center', padding: '24px' }}>Memuat data layanan...</td>
+                  <td colSpan="7" style={{ textAlign: 'center', padding: '24px' }}>Memuat data layanan...</td>
                 </tr>
               ) : (
                 list.map((item, idx) => (
@@ -256,8 +397,20 @@ function KelolaJenisLayanan() {
                     <td>{item.estimasiDurasi} menit</td>
                     <td>
                       <span className="sambang-badge badge-prioritas-sedang">
-                        {item.bobotWaktu} / {item.bobotLokasi}
+                        Waktu {Math.round(Number(item.bobotWaktu) * 100)}% · Lokasi {Math.round(Number(item.bobotLokasi) * 100)}%
                       </span>
+                    </td>
+                    <td>
+                      {Array.isArray(item.templateChecklist) && item.templateChecklist.length > 0 ? (
+                        <span
+                          className="sambang-badge badge-selesai"
+                          title={item.templateChecklist.join(' | ')}
+                        >
+                          {item.templateChecklist.length} item
+                        </span>
+                      ) : (
+                        <span style={{ fontSize: '12px', color: 'var(--sambang-muted)' }}>-</span>
+                      )}
                     </td>
                     <td>
                       <div style={{ display: 'flex', gap: '12px' }}>
@@ -282,7 +435,7 @@ function KelolaJenisLayanan() {
               )}
               {!loading && list.length === 0 && (
                 <tr>
-                  <td colSpan="6" style={{ textAlign: 'center', padding: '24px', color: 'var(--sambang-muted)' }}>
+                  <td colSpan="7" style={{ textAlign: 'center', padding: '24px', color: 'var(--sambang-muted)' }}>
                     Belum ada jenis layanan.
                   </td>
                 </tr>

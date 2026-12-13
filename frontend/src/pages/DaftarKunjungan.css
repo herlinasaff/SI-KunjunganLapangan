@@ -294,6 +294,13 @@
   gap: 12px;
 }
 
+.drawer-admin-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: -10px;
+}
+
 .drawer-section {
   display: flex;
   flex-direction: column;
@@ -384,6 +391,8 @@
 .dt-circle.teal { background: #0d9488; }
 .dt-circle.blue { background: #2563eb; }
 .dt-circle.orange { background: #f59e0b; }
+.dt-circle.purple { background: #7c3aed; }
+.dt-circle.red { background: #ef4444; }
 
 .dt-content {
   display: flex;
@@ -447,6 +456,206 @@
 
 .prioritas-radio-label.high input[type="radio"] {
   accent-color: var(--sambang-red);
+}
+
+.priority-field-hint {
+  font-size: 11.5px;
+  color: var(--sambang-muted);
+  line-height: 1.45;
+}
+
+.priority-preview-box {
+  flex-direction: column;
+  gap: 8px;
+}
+
+.priority-preview-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  font-size: 12.5px;
+  color: var(--sambang-navy);
+}
+
+/* Priority Score Breakdown in Drawer */
+.priority-breakdown-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.priority-mode-tag {
+  font-size: 11px;
+  font-weight: 650;
+  color: #475569;
+  background: #f1f5f9;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+.priority-breakdown-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.priority-score-headline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.priority-score-caption {
+  display: block;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--sambang-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.priority-score-big {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.priority-score-big strong {
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--sambang-navy);
+  line-height: 1.1;
+}
+
+.priority-score-big span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sambang-muted);
+}
+
+.priority-factor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.priority-factor-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.priority-factor-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.priority-factor-meta strong {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--sambang-navy);
+}
+
+.priority-factor-meta span {
+  font-size: 11.5px;
+  color: var(--sambang-muted);
+}
+
+.priority-factor-val {
+  font-size: 13px;
+  font-weight: 800;
+  font-family: monospace;
+  color: var(--sambang-blue-dark);
+  background: #ffffff;
+  border: 1px solid #dbeafe;
+  padding: 4px 10px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+
+/* Metadata Lintas Sektor & Checklist in Drawer */
+.drawer-metadata-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.drawer-metadata-item {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 9px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.drawer-metadata-item span {
+  font-size: 11px;
+  color: var(--sambang-muted);
+}
+
+.drawer-metadata-item strong {
+  font-size: 12.5px;
+  color: var(--sambang-navy);
+}
+
+.drawer-checklist-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.drawer-checklist-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--sambang-text);
+  cursor: pointer;
+  line-height: 1.45;
+}
+
+.drawer-checklist-item input[type="checkbox"] {
+  margin-top: 2px;
+  accent-color: var(--sambang-blue);
+  cursor: pointer;
+}
+
+.drawer-checklist-item.done span {
+  text-decoration: line-through;
+  color: var(--sambang-muted);
+}
+
+.drawer-checklist-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+
+.drawer-checklist-saved {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: #047857;
 }
 
 @media (max-width: 768px) {

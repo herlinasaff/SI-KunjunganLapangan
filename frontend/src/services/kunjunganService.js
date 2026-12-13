@@ -1,18 +1,22 @@
 import api from './api'
 
 export const getAllKunjungan = async () => {
-  const token = localStorage.getItem('token')
-  const response = await api.get('/kunjungan', {
-    headers: { Authorization: `Bearer ${token}` }
-  })
+  const response = await api.get('/kunjungan')
   return response.data
 }
 
 export const createKunjungan = async (data) => {
-  const token = localStorage.getItem('token')
-  const response = await api.post('/kunjungan', data, {
-    headers: { Authorization: `Bearer ${token}` }
-  })
+  const response = await api.post('/kunjungan', data)
+  return response.data
+}
+
+export const updateKunjungan = async (id, data) => {
+  const response = await api.put(`/kunjungan/${id}`, data)
+  return response.data
+}
+
+export const deleteKunjungan = async (id) => {
+  const response = await api.delete(`/kunjungan/${id}`)
   return response.data
 }
 
@@ -22,11 +26,11 @@ export const getKunjunganByTiket = async (kodeTiket) => {
 }
 
 export const updateStatusKunjungan = async (id, status, alasanGagal) => {
-  const token = localStorage.getItem('token')
-  const response = await api.patch(
-    `/kunjungan/${id}/status`,
-    { status, alasanGagal },
-    { headers: { Authorization: `Bearer ${token}` } }
-  )
+  const response = await api.patch(`/kunjungan/${id}/status`, { status, alasanGagal })
+  return response.data
+}
+
+export const updateChecklistKunjungan = async (id, hasilChecklist) => {
+  const response = await api.patch(`/kunjungan/${id}/checklist`, { hasilChecklist })
   return response.data
 }

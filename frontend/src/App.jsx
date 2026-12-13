@@ -21,11 +21,26 @@ function App() {
         <Route path="/cek-status" element={<CekStatus />} />
         <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
         <Route path="/kunjungan" element={<ProtectedRoute><DaftarKunjungan /></ProtectedRoute>} />
-        <Route path="/kunjungan/baru" element={<ProtectedRoute><BuatKunjungan /></ProtectedRoute>} />
-        <Route path="/klien" element={<ProtectedRoute><KelolaKlien /></ProtectedRoute>} />
-        <Route path="/jenis-layanan" element={<ProtectedRoute><KelolaJenisLayanan /></ProtectedRoute>} />
-        <Route path="/kualifikasi" element={<ProtectedRoute><KelolaKualifikasi /></ProtectedRoute>} />
-        <Route path="/petugas" element={<ProtectedRoute><KelolaPetugas /></ProtectedRoute>} />
+        <Route
+          path="/kunjungan/baru"
+          element={<ProtectedRoute allowedRoles={['admin']}><BuatKunjungan /></ProtectedRoute>}
+        />
+        <Route
+          path="/klien"
+          element={<ProtectedRoute allowedRoles={['admin']}><KelolaKlien /></ProtectedRoute>}
+        />
+        <Route
+          path="/jenis-layanan"
+          element={<ProtectedRoute allowedRoles={['admin']}><KelolaJenisLayanan /></ProtectedRoute>}
+        />
+        <Route
+          path="/kualifikasi"
+          element={<ProtectedRoute allowedRoles={['admin']}><KelolaKualifikasi /></ProtectedRoute>}
+        />
+        <Route
+          path="/petugas"
+          element={<ProtectedRoute allowedRoles={['admin']}><KelolaPetugas /></ProtectedRoute>}
+        />
       </Routes>
     </BrowserRouter>
   )

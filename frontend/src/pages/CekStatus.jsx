@@ -1,8 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import SambangLogo from '../components/SambangLogo'
 import SambangHousesIllustration from '../components/SambangHousesIllustration'
 import { getKunjunganByTiket } from '../services/kunjunganService'
+import { createPublicSocket } from '../services/socket'
+import {
+  formatStatusLabel,
+  formatRentangJam,
+  formatTanggalSingkat,
+  formatTanggalJam,
+} from '../utils/kunjunganHelper'
 import '../styles/Sambang.css'
 import './CekStatus.css'
 
@@ -10,17 +17,53 @@ const TAHAPAN_STATUS = [
   { key: 'menunggu', label: 'Menunggu' },
   { key: 'dijadwalkan', label: 'Dijadwalkan' },
   { key: 'dalam_perjalanan', label: 'Dalam Perjalanan' },
-  { key: 'tiba', label: 'Di Lokasi' },
+  { key: 'tiba', label: 'Tiba di Lokasi' },
   { key: 'selesai', label: 'Selesai' },
 ]
 
 function CekStatus() {
   const [kodeTiket, setKodeTiket] = useState('')
   const [loading, setLoading] = useState(false)
-  const [hasSearched, setHasSearched] = useState(false)
   const [notFound, setNotFound] = useState(false)
   const [hasil, setHasil] = useState(null)
+  const [liveConnected, setLiveConnected] = useState(false)
   const [showDetailModal, setShowDetailModal] = useState(false)
+
+  const kodeTiketAktif = hasil?.kodeTiket || null
+  useEffect(() => {
+    if (!kodeTiketAktif) return undefined
+
+    let aktif = true
+    const socket = createPublicSocket()
+
+    const gabungRoom = () => {
+      if (aktif) setLiveConnected(true)
+      socket.emit('tiket:join', kodeTiketAktif)
+    }
+
+    socket.on('connect', gabungRoom)
+    socket.on('disconnect', () => {
+      if (aktif) setLiveConnected(false)
+    })
+    socket.on('tiket:updated', async () => {
+      try {
+        const terbaru = await getKunjunganByTiket(kodeTiketAktif)
+        if (aktif) setHasil(terbaru)
+      } catch {
+        // Abaikan jika tiket dihapus/gagal ambil sementara
+      }
+    })
+
+    if (socket.connected) {
+      gabungRoom()
+    }
+
+    return () => {
+      aktif = false
+      socket.emit('tiket:leave', kodeTiketAktif)
+      socket.disconnect()
+    }
+  }, [kodeTiketAktif])
 
   const handleCek = async (e) => {
     if (e) e.preventDefault()
@@ -29,12 +72,11 @@ function CekStatus() {
     setLoading(true)
     setNotFound(false)
     setHasil(null)
-    setHasSearched(true)
 
     try {
       const data = await getKunjunganByTiket(kodeTiket.trim())
       setHasil(data)
-    } catch (err) {
+    } catch {
       setNotFound(true)
     } finally {
       setLoading(false)
@@ -44,18 +86,68 @@ function CekStatus() {
   const handleReset = () => {
     setNotFound(false)
     setHasil(null)
-    setHasSearched(false)
+    setLiveConnected(false)
     setKodeTiket('')
   }
 
-  // Determine active step index
   const getLangkahAktif = () => {
-    if (!hasil) return -1
+    if (!hasil || hasil.status === 'gagal') return -1
     const idx = TAHAPAN_STATUS.findIndex((s) => s.key === hasil.status)
     return idx >= 0 ? idx : 0
   }
 
+  const getBannerTitle = (status) => {
+    switch (status) {
+      case 'selesai':
+        return 'Kunjungan Telah Selesai'
+      case 'tiba':
+        return 'Petugas Telah Tiba di Lokasi'
+      case 'dalam_perjalanan':
+        return 'Petugas Sedang Dalam Perjalanan'
+      case 'dijadwalkan':
+        return 'Kunjungan Telah Dijadwalkan'
+      case 'gagal':
+        return 'Kunjungan Gagal / Dibatalkan'
+      default:
+        return 'Menunggu Penjadwalan'
+    }
+  }
+
+  const getStatusNote = (data) => {
+    switch (data.status) {
+      case 'dalam_perjalanan':
+        return 'Petugas sedang dalam perjalanan menuju lokasi Anda. Mohon pastikan nomor telepon tetap aktif.'
+      case 'tiba':
+        return 'Petugas sudah berada di lokasi Anda untuk memulai pelayanan.'
+      case 'selesai':
+        return 'Kunjungan telah selesai. Terima kasih atas kepercayaan Anda.'
+      case 'dijadwalkan':
+        return `Kunjungan Anda terjadwal pada ${formatTanggalSingkat(data.jadwalMulai)}, pukul ${formatRentangJam(data.jadwalMulai, data.jenisLayanan?.estimasiDurasi)}.`
+      case 'gagal':
+        return data.alasanGagal
+          ? `Alasan: ${data.alasanGagal}. Silakan hubungi koordinator jika ingin menjadwalkan ulang.`
+          : 'Kunjungan tidak dapat diselesaikan. Silakan hubungi koordinator untuk penjadwalan ulang.'
+      default:
+        return 'Permintaan kunjungan Anda telah diterima dan sedang diproses oleh tim kami.'
+    }
+  }
+
+  const getStepSubtext = (stepKey, idx, activeIdx) => {
+    if (!hasil) return ''
+    if (stepKey === 'menunggu') return `Dibuat: ${formatTanggalJam(hasil.createdAt)}`
+    if (stepKey === 'dijadwalkan') {
+      return `Jadwal: ${formatTanggalSingkat(hasil.jadwalMulai)} · ${formatRentangJam(
+        hasil.jadwalMulai,
+        hasil.jenisLayanan?.estimasiDurasi
+      )}`
+    }
+    if (idx === activeIdx) return `Diperbarui: ${formatTanggalJam(hasil.updatedAt)}`
+    if (idx < activeIdx) return 'Selesai dilewati'
+    return 'Menunggu tahap sebelumnya'
+  }
+
   const langkahAktif = getLangkahAktif()
+  const isGagal = hasil?.status === 'gagal'
 
   return (
     <div className="status-screen">
@@ -73,7 +165,7 @@ function CekStatus() {
           </div>
         </header>
 
-        {/* STATE 1: Search Form (Default / Initial View - Mockup 03) */}
+        {/* STATE 1: Search Form */}
         {!hasil && !notFound && (
           <div className="status-initial-state">
             <div className="status-badge-icon blue">
@@ -98,7 +190,7 @@ function CekStatus() {
                   type="text"
                   value={kodeTiket}
                   onChange={(e) => setKodeTiket(e.target.value.toUpperCase())}
-                  placeholder="Masukkan kode tiket"
+                  placeholder="Contoh: TKT-35C8FN"
                   autoComplete="off"
                   required
                 />
@@ -120,7 +212,7 @@ function CekStatus() {
 
             <div className="sambang-note status-info-note">
               <span className="sambang-note-icon">i</span>
-              <p>Kode tiket bisa Anda dapatkan dari petugas saat kunjungan berlangsung.</p>
+              <p>Kode tiket diberikan oleh admin atau petugas saat jadwal kunjungan Anda dibuat.</p>
             </div>
 
             <div className="status-bottom-illustration">
@@ -129,7 +221,7 @@ function CekStatus() {
           </div>
         )}
 
-        {/* STATE 2: Not Found (Mockup 06) */}
+        {/* STATE 2: Not Found */}
         {notFound && (
           <div className="status-not-found-state">
             <div className="status-badge-icon red">
@@ -142,52 +234,48 @@ function CekStatus() {
 
             <h1 className="status-main-title">Kode tiket tidak ditemukan</h1>
             <p className="status-main-desc">
-              Pastikan kode tiket yang Anda masukkan sudah benar. Jika masih bermasalah, hubungi petugas kami.
+              Pastikan kode tiket yang Anda masukkan sudah benar tanpa spasi berlebih. Jika masih bermasalah, silakan konfirmasi ke admin layanan.
             </p>
 
             <div className="status-not-found-actions">
               <button
                 type="button"
                 onClick={handleReset}
-                className="sambang-btn sambang-btn-secondary"
+                className="sambang-btn sambang-btn-primary"
               >
-                Coba Lagi
+                Coba Kode Lain
               </button>
 
-              <a
-                href="https://wa.me/6281234567890"
-                target="_blank"
-                rel="noreferrer"
-                className="status-contact-btn"
-              >
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
-                </svg>
-                <span>Hubungi Petugas</span>
-              </a>
+              <Link to="/" className="status-contact-btn">
+                Kembali ke Beranda
+              </Link>
             </div>
           </div>
         )}
 
-        {/* STATE 3: Ticket Found / Status Progress (Mockup 07 & 12) */}
+        {/* STATE 3: Ticket Found / Status Progress */}
         {hasil && (
           <div className="status-result-state">
             {/* Top Banner Status */}
-            <div className="status-live-banner">
+            <div className={`status-live-banner ${isGagal ? 'failed' : ''}`}>
               <div className="live-check-circle">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
+                {isGagal ? (
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
+                ) : (
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                )}
               </div>
-              <span className="live-status-text">
-                {hasil.status === 'selesai'
-                  ? 'Kunjungan Telah Selesai'
-                  : hasil.status === 'dalam_perjalanan'
-                    ? 'Kunjungan Sedang Berlangsung'
-                    : hasil.status === 'tiba'
-                      ? 'Petugas Telah Tiba di Lokasi'
-                      : 'Kunjungan Terjadwal'}
-              </span>
+              <span className="live-status-text">{getBannerTitle(hasil.status)}</span>
+              {liveConnected && (
+                <span className="status-live-pill" title="Terhubung pembaruan real-time">
+                  ● Live
+                </span>
+              )}
             </div>
 
             {/* Ticket Card Details */}
@@ -201,41 +289,41 @@ function CekStatus() {
                 </div>
                 <div className="client-info">
                   <span className="client-ticket-code">{hasil.kodeTiket}</span>
-                  <strong className="client-name">{hasil.klien?.nama || 'Klien RuteKu'}</strong>
-                  <span className="client-service">{hasil.jenisLayanan?.namaLayanan || 'Layanan Kunjungan'}</span>
+                  <strong className="client-name">{hasil.klien?.nama || '-'}</strong>
+                  <span className="client-service">{hasil.jenisLayanan?.namaLayanan || '-'}</span>
                 </div>
               </div>
 
-              {/* Step Timeline Indicator */}
-              <div className="status-timeline-wrap">
-                <div className={`timeline-step ${langkahAktif >= 0 ? (langkahAktif === 0 ? 'active' : 'done') : ''}`}>
-                  <div className="step-circle" />
-                  <div className="step-content">
-                    <span className="step-name">Menunggu</span>
-                    <span className="step-time">08:00 - 09:00</span>
+              {/* Step Timeline Indicator (Lengkap 5 Tahap atau Info Gagal) */}
+              {isGagal ? (
+                <div className="sambang-error">
+                  <strong>Status: Gagal / Dibatalkan</strong>
+                  <br />
+                  {hasil.alasanGagal || 'Tidak ada keterangan alasan kegagalan.'}
+                  <div style={{ marginTop: '6px', fontSize: '11.5px', opacity: 0.85 }}>
+                    Diperbarui: {formatTanggalJam(hasil.updatedAt)}
                   </div>
                 </div>
-
-                <div className="timeline-line" />
-
-                <div className={`timeline-step ${langkahAktif >= 2 ? (langkahAktif === 2 ? 'active' : 'done') : ''}`}>
-                  <div className="step-circle" />
-                  <div className="step-content">
-                    <span className="step-name">Dalam Perjalanan</span>
-                    <span className="step-time">09:00 - 10:00</span>
-                  </div>
+              ) : (
+                <div className="status-timeline-wrap">
+                  {TAHAPAN_STATUS.map((step, idx) => {
+                    const isDone = idx < langkahAktif || (langkahAktif === TAHAPAN_STATUS.length - 1 && idx === langkahAktif)
+                    const isActive = idx === langkahAktif && !isDone
+                    return (
+                      <div key={step.key}>
+                        <div className={`timeline-step ${isDone ? 'done' : isActive ? 'active' : ''}`}>
+                          <div className="step-circle" />
+                          <div className="step-content">
+                            <span className="step-name">{step.label}</span>
+                            <span className="step-time">{getStepSubtext(step.key, idx, langkahAktif)}</span>
+                          </div>
+                        </div>
+                        {idx < TAHAPAN_STATUS.length - 1 && <div className="timeline-line" />}
+                      </div>
+                    )
+                  })}
                 </div>
-
-                <div className="timeline-line" />
-
-                <div className={`timeline-step ${langkahAktif >= 4 ? 'done' : ''}`}>
-                  <div className="step-circle" />
-                  <div className="step-content">
-                    <span className="step-name">Selesai</span>
-                    <span className="step-time">10:00 - 11:00</span>
-                  </div>
-                </div>
-              </div>
+              )}
 
               {/* Officer Section */}
               <div className="status-petugas-row">
@@ -248,19 +336,24 @@ function CekStatus() {
                         <path d="M6 20v-2a6 6 0 0 1 12 0v2" />
                       </svg>
                     </div>
-                    <strong className="petugas-name">{hasil.petugas?.user?.nama || 'Petugas RuteKu'}</strong>
+                    <strong className="petugas-name">
+                      {hasil.petugas?.user?.nama || 'Belum Ditugaskan'}
+                    </strong>
                   </div>
                 </div>
 
-                <a
-                  href={`tel:${hasil.petugas?.user?.noTelepon || '081234567890'}`}
-                  className="petugas-call-button"
-                  aria-label="Hubungi Petugas"
-                >
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
-                  </svg>
-                </a>
+                {hasil.petugas?.user?.noTelepon && (
+                  <a
+                    href={`tel:${hasil.petugas.user.noTelepon}`}
+                    className="petugas-call-button"
+                    aria-label="Hubungi Petugas"
+                    title={`Telepon ${hasil.petugas.user.noTelepon}`}
+                  >
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+                    </svg>
+                  </a>
+                )}
               </div>
 
               {/* Detail toggle */}
@@ -279,15 +372,7 @@ function CekStatus() {
             {/* Note box */}
             <div className="sambang-note status-info-note">
               <span className="sambang-note-icon">i</span>
-              <p>
-                {hasil.status === 'dalam_perjalanan'
-                  ? 'Kunjungan sedang dalam perjalanan. Petugas diperkirakan tiba dalam 15 menit.'
-                  : hasil.status === 'tiba'
-                    ? 'Petugas sudah berada di lokasi Anda untuk memulai pelayanan.'
-                    : hasil.status === 'selesai'
-                      ? 'Kunjungan telah selesai. Terima kasih atas kepercayaan Anda.'
-                      : 'Kunjungan Anda sedang dijadwalkan oleh tim kami.'}
-              </p>
+              <p>{getStatusNote(hasil)}</p>
             </div>
 
             {/* Check another ticket */}
@@ -326,12 +411,12 @@ function CekStatus() {
                   <div className="detail-item">
                     <span className="detail-lbl">Status</span>
                     <span className={`sambang-badge badge-${hasil.status}`}>
-                      {hasil.status.replace('_', ' ')}
+                      {formatStatusLabel(hasil.status)}
                     </span>
                   </div>
                   <div className="detail-item">
                     <span className="detail-lbl">Nama Klien</span>
-                    <strong className="detail-val">{hasil.klien?.nama}</strong>
+                    <strong className="detail-val">{hasil.klien?.nama || '-'}</strong>
                   </div>
                   <div className="detail-item">
                     <span className="detail-lbl">Nomor Telepon</span>
@@ -343,21 +428,33 @@ function CekStatus() {
                   </div>
                   <div className="detail-item">
                     <span className="detail-lbl">Jenis Layanan</span>
-                    <strong className="detail-val">{hasil.jenisLayanan?.namaLayanan}</strong>
+                    <strong className="detail-val">{hasil.jenisLayanan?.namaLayanan || '-'}</strong>
                   </div>
                   <div className="detail-item">
-                    <span className="detail-lbl">Jadwal Mulai</span>
+                    <span className="detail-lbl">Jadwal &amp; Estimasi</span>
                     <span className="detail-val">
-                      {new Date(hasil.jadwalMulai).toLocaleString('id-ID', {
-                        dateStyle: 'full',
-                        timeStyle: 'short',
-                      })}
+                      {formatTanggalSingkat(hasil.jadwalMulai)} ·{' '}
+                      {formatRentangJam(hasil.jadwalMulai, hasil.jenisLayanan?.estimasiDurasi)}
                     </span>
                   </div>
                   <div className="detail-item">
                     <span className="detail-lbl">Petugas Lapangan</span>
                     <strong className="detail-val">{hasil.petugas?.user?.nama || 'Belum Ditugaskan'}</strong>
                   </div>
+                  {hasil.catatan && (
+                    <div className="detail-item full">
+                      <span className="detail-lbl">Catatan</span>
+                      <span className="detail-val">{hasil.catatan}</span>
+                    </div>
+                  )}
+                  {hasil.status === 'gagal' && (
+                    <div className="detail-item full">
+                      <span className="detail-lbl">Alasan Kegagalan</span>
+                      <span className="detail-val" style={{ color: '#b91c1c', fontWeight: 600 }}>
+                        {hasil.alasanGagal || '-'}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
 

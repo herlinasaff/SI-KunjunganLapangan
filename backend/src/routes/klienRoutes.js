@@ -1,6 +1,6 @@
 const express = require('express')
 const router = express.Router()
-const verifyToken = require('../middleware/authMiddleware')
+const { verifyToken, requireRole } = require('../middleware/authMiddleware')
 
 const {
   createKlien,
@@ -10,10 +10,10 @@ const {
   deleteKlien
 } = require('../controllers/klienController')
 
-router.post('/klien', verifyToken, createKlien)
+router.post('/klien', verifyToken, requireRole('admin'), createKlien)
 router.get('/klien', verifyToken, getAllKlien)
 router.get('/klien/:id', verifyToken, getKlienById)
-router.put('/klien/:id', verifyToken, updateKlien)
-router.delete('/klien/:id', verifyToken, deleteKlien)
+router.put('/klien/:id', verifyToken, requireRole('admin'), updateKlien)
+router.delete('/klien/:id', verifyToken, requireRole('admin'), deleteKlien)
 
 module.exports = router
