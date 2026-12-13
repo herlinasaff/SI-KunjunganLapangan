@@ -45,6 +45,11 @@ app.use('/api', petugasProfilRoutes)
 app.use('/api', kunjunganRoutes)
 app.use('/api', notifikasiRoutes)
 
-server.listen(PORT, () => {
-  console.log(`Server berjalan di http://localhost:${PORT} (Socket.io aktif)`)
-})
+// Hanya jalankan server.listen saat di lokal (bukan di Vercel)
+if (!process.env.VERCEL) {
+  server.listen(PORT, () => {
+    console.log(`Server berjalan di http://localhost:${PORT} (Socket.io aktif)`)
+  })
+}
+
+module.exports = app
