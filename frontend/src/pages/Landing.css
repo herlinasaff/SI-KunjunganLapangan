@@ -34,13 +34,7 @@
   overflow: hidden;
   padding: 36px clamp(32px, 6vw, 88px) 24px;
   color: var(--sambang-white);
-  background:
-    radial-gradient(
-      circle at 88% 18%,
-      rgba(63, 122, 222, 0.32),
-      transparent 30%
-    ),
-    linear-gradient(145deg, #102b57 0%, #174a91 100%);
+  background: linear-gradient(155deg, #102b57 0%, #0d2347 100%);
 }
 
 .landing-hero::before,

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import Navbar from '../components/Navbar'
+import AppLayout from '../components/AppLayout'
 import { createKunjungan, getAllKunjungan } from '../services/kunjunganService'
 import { getAllKlien, getAllPetugas, getAllJenisLayanan } from '../services/masterDataService'
 import { hitungPratinjauPrioritas } from '../utils/prioritasHelper'
@@ -117,10 +117,8 @@ function BuatKunjungan() {
   })
 
   return (
-    <div style={{ minHeight: '100vh', background: '#f8fafc', paddingBottom: '60px' }}>
-      <Navbar />
-
-      <main style={{ maxWidth: '620px', margin: '32px auto', padding: '0 20px' }}>
+    <AppLayout>
+      <div style={{ maxWidth: '640px', margin: '0 auto' }}>
         <div style={{ marginBottom: '16px' }}>
           <Link
             to="/kunjungan"
@@ -339,8 +337,8 @@ function BuatKunjungan() {
             </div>
           </form>
         </div>
-      </main>
-    </div>
+      </div>
+    </AppLayout>
   )
 }
 

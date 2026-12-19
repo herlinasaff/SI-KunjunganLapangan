@@ -4,9 +4,9 @@
 
 :root {
   --sambang-navy: #102b57;
-  --sambang-blue: #2463d5;
-  --sambang-blue-dark: #194eae;
-  --sambang-blue-light: #edf4ff;
+  --sambang-blue: #102b57;
+  --sambang-blue-dark: #0d2347;
+  --sambang-blue-light: #eef3f9;
   --sambang-yellow: #f5c542;
   --sambang-text: #1b2b43;
   --sambang-muted: #718096;
@@ -45,13 +45,7 @@
   overflow: hidden;
   padding: 36px clamp(32px, 6vw, 88px) 24px;
   color: var(--sambang-white);
-  background:
-    radial-gradient(
-      circle at 88% 18%,
-      rgba(63, 122, 222, 0.32),
-      transparent 30%
-    ),
-    linear-gradient(145deg, #102b57 0%, #174a91 100%);
+  background: linear-gradient(155deg, #102b57 0%, #0d2347 100%);
 }
 
 .login-intro::before,
@@ -109,7 +103,8 @@
   gap: 3px;
 }
 
-.sambang-brand-name {
+.login-intro .sambang-brand-name,
+.landing-hero .sambang-brand-name {
   font-size: 25px;
   font-weight: 750;
   line-height: 1.1;
@@ -428,6 +423,94 @@
   border: 1px solid #e2ebfb;
   border-radius: 10px;
   background: #f5f8ff;
+}
+
+.login-top-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.login-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.login-back-link:hover {
+  color: var(--sambang-blue);
+}
+
+.login-back-link svg {
+  width: 15px;
+  height: 15px;
+}
+
+.login-client-banner {
+  margin: 0 0 20px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--sambang-border);
+}
+
+.login-client-eyebrow {
+  display: block;
+  margin-bottom: 8px;
+  color: #64748b;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.login-client-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 14px;
+  border: 1px solid var(--sambang-border);
+  border-radius: 12px;
+  background: #f8fafc;
+  color: var(--sambang-text);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.login-client-btn:hover {
+  border-color: var(--sambang-blue);
+  background: var(--sambang-blue-light);
+  color: var(--sambang-blue-dark);
+}
+
+.login-client-btn-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.login-client-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--sambang-blue-light);
+  color: var(--sambang-blue);
+}
+
+.login-client-icon svg {
+  width: 16px;
+  height: 16px;
 }
 
 .help-icon {

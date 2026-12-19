@@ -8,13 +8,13 @@ function Landing() {
     <main className="landing-page">
       {/* Left Panel: Hero Navy (Sama persis dengan Login) */}
       <section className="landing-hero">
-        <header className="sambang-brand">
+        <header className="sambang-brand dark">
           <div className="sambang-logo-box">
             <SambangLogo />
           </div>
           <div className="sambang-brand-copy">
             <span className="sambang-brand-name">RuteKu</span>
-            <span className="sambang-brand-tagline">Sistem Layanan Antar Warga</span>
+            <span className="sambang-brand-tagline">Sistem Penjadwalan Kunjungan Lapangan</span>
           </div>
         </header>
 
@@ -28,9 +28,8 @@ function Landing() {
           </h1>
 
           <p className="hero-description">
-            Sistem Penjadwalan Kunjungan Lapangan untuk membantu pengelolaan jadwal,
-            pemantauan progres real-time, dan pelayanan warga yang lebih dekat,
-            teratur, serta transparan.
+            Penjadwalan kunjungan lapangan terstruktur, pemantauan progres real-time,
+            dan informasi layanan yang transparan.
           </p>
 
           <div className="hero-benefits">
@@ -104,7 +103,6 @@ function Landing() {
                   <path d="M5 12h14m-6-6 6 6-6 6" />
                 </svg>
               </span>
-              <span className="access-note">Tidak perlu login. Siapkan kode tiket kunjungan Anda.</span>
             </Link>
 
             {/* Kartu 2: Login Admin & Petugas */}
@@ -118,7 +116,7 @@ function Landing() {
                 </div>
                 <div className="access-copy">
                   <h3>Login Admin &amp; Petugas</h3>
-                  <p>Akses dashboard dan pengelolaan tugas layanan.</p>
+                  <p>Masuk ke dashboard dan pengelolaan tugas lapangan.</p>
                 </div>
                 <div className="access-arrow">
                   <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -133,13 +131,12 @@ function Landing() {
                   <path d="M5 12h14m-6-6 6 6-6 6" />
                 </svg>
               </span>
-              <span className="access-note">Akses khusus pengguna yang memiliki akun resmi.</span>
             </Link>
           </div>
         </div>
 
         <footer className="form-footer">
-          Sistem Layanan Antar Warga
+          Sistem Penjadwalan Kunjungan Lapangan
         </footer>
       </section>
     </main>

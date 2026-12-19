@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import Navbar from '../components/Navbar'
+import AppLayout from '../components/AppLayout'
 import { getAllKlien, createKlien, updateKlien, deleteKlien } from '../services/masterDataService'
 import '../styles/Sambang.css'
 
@@ -167,10 +167,8 @@ function KelolaKlien() {
   }
 
   return (
-    <div style={{ minHeight: '100vh', background: '#f8fafc', paddingBottom: '80px' }}>
-      <Navbar />
-
-      <main style={{ maxWidth: '1120px', margin: '0 auto', padding: '28px 24px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
+    <AppLayout>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             <h1 style={{ margin: 0, fontSize: '26px', fontWeight: 800, color: 'var(--sambang-navy)' }}>
@@ -440,8 +438,8 @@ function KelolaKlien() {
             </tbody>
           </table>
         </div>
-      </main>
-    </div>
+      </div>
+    </AppLayout>
   )
 }
 

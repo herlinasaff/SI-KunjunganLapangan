@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import Navbar from '../components/Navbar'
+import AppLayout from '../components/AppLayout'
 import {
   getAllKunjungan,
   createKunjungan,
@@ -16,7 +16,6 @@ import {
   getPrioritasInfo,
   getUrgensiInfo,
   hitungPratinjauPrioritas,
-  formatSelisihWaktu,
 } from '../utils/prioritasHelper'
 import {
   ALASAN_GAGAL_OPSI,
@@ -51,10 +50,12 @@ function DaftarKunjungan() {
   const [searchQuery, setSearchQuery] = useState('')
   const [filterStatus, setFilterStatus] = useState('')
   const [filterPetugas, setFilterPetugas] = useState('')
-  const [filterPrioritas, setFilterPrioritas] = useState('')
+  const [filterPrioritas, setFilterPrioritas] = useState(
+    () => location.state?.filterPrioritas || ''
+  )
   const [filterLayanan, setFilterLayanan] = useState('')
 
-  // Side Panel / Drawer State
+  // Side Panel / Inspector State
   const [selectedDetail, setSelectedDetail] = useState(null)
   const [dismissedNotifKey, setDismissedNotifKey] = useState(null)
   const [riwayatList, setRiwayatList] = useState([])
@@ -65,7 +66,9 @@ function DaftarKunjungan() {
   const [checklistNotice, setChecklistNotice] = useState('')
 
   // Modal Buat Kunjungan State
-  const [showCreateModal, setShowCreateModal] = useState(false)
+  const [showCreateModal, setShowCreateModal] = useState(
+    () => Boolean(location.state?.openCreateModal && isAdmin)
+  )
   const [formKlienId, setFormKlienId] = useState('')
   const [formLayananId, setFormLayananId] = useState('')
   const [formPetugasId, setFormPetugasId] = useState('')
@@ -158,6 +161,27 @@ function DaftarKunjungan() {
     }
   }, [location.state])
 
+  const filteredList = kunjunganList.filter((k) => {
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase()
+      const matchTiket = k.kodeTiket?.toLowerCase().includes(q)
+      const matchKlien = k.klien?.nama?.toLowerCase().includes(q)
+      const matchPetugas = k.petugas?.user?.nama?.toLowerCase().includes(q)
+      if (!matchTiket && !matchKlien && !matchPetugas) return false
+    }
+
+    if (filterStatus && k.status !== filterStatus) return false
+    if (filterPetugas && String(k.petugasId) !== filterPetugas) return false
+    if (filterLayanan && String(k.jenisLayananId) !== filterLayanan) return false
+
+    if (filterPrioritas) {
+      const { kategori } = getPrioritasInfo(k)
+      if (kategori !== filterPrioritas) return false
+    }
+
+    return true
+  })
+
   // Sinkronkan objek selectedDetail dengan data terbaru dari kunjunganList (termasuk saat update real-time)
   const selectedFresh = selectedDetail
     ? kunjunganList.find((k) => k.id === selectedDetail.id) || selectedDetail
@@ -170,7 +194,29 @@ function DaftarKunjungan() {
     selectedFresh ||
     (notifOpenKey && dismissedNotifKey !== notifOpenKey
       ? kunjunganList.find((k) => k.id === location.state.openKunjunganId) || null
-      : null)
+      : null) ||
+    filteredList[0] ||
+    null
+
+  const handleQuickStepStatus = async (kunjungan, targetStatus) => {
+    if (!kunjungan || kunjungan.status === targetStatus) return
+    if (targetStatus === 'gagal') {
+      setSelectedDetail(kunjungan)
+      bukaModalStatus({ ...kunjungan, status: 'gagal' })
+      return
+    }
+    setUpdatingStatus(true)
+    try {
+      const updated = await updateStatusKunjungan(kunjungan.id, targetStatus, null)
+      setSelectedDetail(updated || { ...kunjungan, status: targetStatus })
+      setRiwayatRefreshKey((k) => k + 1)
+      await muatUlangData()
+    } catch (err) {
+      setError(err.response?.data?.pesan || 'Gagal memperbarui status.')
+    } finally {
+      setUpdatingStatus(false)
+    }
+  }
 
   const tutupDrawer = () => {
     setSelectedDetail(null)
@@ -323,27 +369,6 @@ function DaftarKunjungan() {
     setFilterPrioritas('')
     setFilterLayanan('')
   }
-
-  const filteredList = kunjunganList.filter((k) => {
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase()
-      const matchTiket = k.kodeTiket?.toLowerCase().includes(q)
-      const matchKlien = k.klien?.nama?.toLowerCase().includes(q)
-      const matchPetugas = k.petugas?.user?.nama?.toLowerCase().includes(q)
-      if (!matchTiket && !matchKlien && !matchPetugas) return false
-    }
-
-    if (filterStatus && k.status !== filterStatus) return false
-    if (filterPetugas && String(k.petugasId) !== filterPetugas) return false
-    if (filterLayanan && String(k.jenisLayananId) !== filterLayanan) return false
-
-    if (filterPrioritas) {
-      const { kategori } = getPrioritasInfo(k)
-      if (kategori !== filterPrioritas) return false
-    }
-
-    return true
-  })
 
   // Layanan & Petugas tersaring kualifikasi untuk Modal Buat
   const layananTerpilihBuat = layananList.find((l) => String(l.id) === String(formLayananId)) || null
@@ -564,26 +589,34 @@ function DaftarKunjungan() {
   const selectedUrgensi = activeDetail ? getUrgensiInfo(activeDetail.tingkatUrgensi) : null
   const selectedDetailSkor = activeDetail?.detailPrioritas || null
 
+  const normalFlow = ['menunggu', 'dijadwalkan', 'dalam_perjalanan', 'tiba', 'selesai']
+  const nextFlowMap = {
+    menunggu: { next: 'dijadwalkan', label: 'Konfirmasi Jadwal →' },
+    dijadwalkan: { next: 'dalam_perjalanan', label: 'Mulai Perjalanan (OTW) →' },
+    dalam_perjalanan: { next: 'tiba', label: 'Konfirmasi Tiba di Lokasi →' },
+    tiba: { next: 'selesai', label: 'Selesaikan Kunjungan ✓' },
+  }
+  const activeNextStep = activeDetail ? nextFlowMap[activeDetail.status] : null
+  const activeStepIdx = activeDetail ? normalFlow.indexOf(activeDetail.status) : -1
+
+  const countWaiting = kunjunganList.filter((k) => ['menunggu', 'dijadwalkan'].includes(k.status)).length
+  const countOtwTiba = kunjunganList.filter((k) => ['dalam_perjalanan', 'tiba'].includes(k.status)).length
+  const countDone = kunjunganList.filter((k) => k.status === 'selesai').length
+  const countHigh = kunjunganList.filter(
+    (k) => !['selesai', 'gagal'].includes(k.status) && getPrioritasInfo(k).skor >= 70
+  ).length
+
   return (
-    <div className="daftar-kunjungan-page">
-      <Navbar onOpenSearch={focusSearchBox} />
-
-      <main className="daftar-content-container">
-        {/* Back Link */}
-        <div className="daftar-back-row">
-          <Link to="/dashboard" className="daftar-back-link">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M19 12H5m7 7-7-7 7-7" />
-            </svg>
-            <span>Kembali ke Dashboard</span>
-          </Link>
-        </div>
-
+    <AppLayout onOpenSearch={focusSearchBox}>
+      <div className="daftar-content-container">
         {/* Page Header */}
         <div className="daftar-header-row">
           <div className="daftar-titles">
-            <h1 className="daftar-title">Daftar Kunjungan</h1>
-            <p className="daftar-subtitle">Kelola seluruh jadwal kunjungan lapangan berdasarkan urutan prioritas.</p>
+            <span className="daftar-live-eyebrow">
+              <span className="daftar-live-dot" aria-hidden="true" />
+              {isAdmin ? 'LIVE TACTICAL DISPATCH • MODEL B' : 'RUANG TUGAS LAPANGAN'}
+            </span>
+            <h1 className="daftar-title">{isAdmin ? 'Periksa & Kelola Kunjungan' : 'Tugas Kunjungan Saya'}</h1>
           </div>
 
           {isAdmin && (
@@ -592,14 +625,14 @@ function DaftarKunjungan() {
                 type="button"
                 onClick={handleExportCsv}
                 disabled={filteredList.length === 0}
-                className="sambang-btn sambang-btn-secondary"
+                className="sambang-btn sambang-btn-secondary sambang-btn-sm"
               >
-                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                   <polyline points="7 10 12 15 17 10" />
                   <line x1="12" y1="15" x2="12" y2="3" />
                 </svg>
-                <span>Export CSV</span>
+                <span>Export CSV ({filteredList.length})</span>
               </button>
 
               <button
@@ -608,13 +641,9 @@ function DaftarKunjungan() {
                   setCreateError('')
                   setShowCreateModal(true)
                 }}
-                className="sambang-btn sambang-btn-primary"
+                className="sambang-btn sambang-btn-primary sambang-btn-sm"
               >
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-                  <line x1="12" y1="5" x2="12" y2="19" />
-                  <line x1="5" y1="12" x2="19" y2="12" />
-                </svg>
-                <span>Buat Kunjungan</span>
+                + Jadwalkan Kunjungan
               </button>
             </div>
           )}
@@ -622,567 +651,544 @@ function DaftarKunjungan() {
 
         {error && <p className="sambang-error">{error}</p>}
 
-        {/* Filter Bar */}
-        <section className="daftar-filter-card sambang-card">
-          <div className="filter-search-box sambang-field-wrap">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="11" cy="11" r="8" />
-              <line x1="21" y1="21" x2="16.65" y2="16.65" />
-            </svg>
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari kode tiket, nama klien, atau nama petugas..."
-            />
-          </div>
+        {/* 4 Interactive KPI Filter Cards */}
+        <section className="daftar-kpi-grid" aria-label="Ringkasan status">
+          <button
+            type="button"
+            onClick={() => setFilterStatus((s) => (s === 'menunggu' ? '' : 'menunggu'))}
+            className={`daftar-kpi-card ${filterStatus === 'menunggu' ? 'active-amber' : ''}`}
+          >
+            <span className="daftar-kpi-label">Menunggu / Jadwal</span>
+            <strong className="daftar-kpi-val tabular-nums">{countWaiting}</strong>
+          </button>
 
-          <div className="filter-dropdowns-row">
-            <div className="filter-select-wrap">
-              <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
-                <option value="">Status</option>
-                <option value="menunggu">Menunggu</option>
-                <option value="dijadwalkan">Dijadwalkan</option>
-                <option value="dalam_perjalanan">Dalam Perjalanan</option>
-                <option value="tiba">Tiba di Lokasi</option>
-                <option value="selesai">Selesai</option>
-                <option value="gagal">Gagal</option>
-              </select>
-            </div>
+          <button
+            type="button"
+            onClick={() => setFilterStatus((s) => (s === 'dalam_perjalanan' ? '' : 'dalam_perjalanan'))}
+            className={`daftar-kpi-card ${filterStatus === 'dalam_perjalanan' ? 'active-blue' : ''}`}
+          >
+            <span className="daftar-kpi-label">OTW / Tiba</span>
+            <strong className="daftar-kpi-val tabular-nums" style={{ color: 'var(--sambang-blue)' }}>{countOtwTiba}</strong>
+          </button>
 
-            {isAdmin && (
-              <div className="filter-select-wrap">
-                <select value={filterPetugas} onChange={(e) => setFilterPetugas(e.target.value)}>
-                  <option value="">Petugas</option>
-                  {petugasList.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.user?.nama}
+          <button
+            type="button"
+            onClick={() => setFilterStatus((s) => (s === 'selesai' ? '' : 'selesai'))}
+            className={`daftar-kpi-card ${filterStatus === 'selesai' ? 'active-green' : ''}`}
+          >
+            <span className="daftar-kpi-label">Selesai</span>
+            <strong className="daftar-kpi-val tabular-nums" style={{ color: 'var(--sambang-green)' }}>{countDone}</strong>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFilterPrioritas((p) => (p === 'Tinggi' ? '' : 'Tinggi'))}
+            className={`daftar-kpi-card crimson ${filterPrioritas === 'Tinggi' ? 'active-crimson' : ''}`}
+          >
+            <span className="daftar-kpi-label">Prioritas Tinggi (≥ 70)</span>
+            <strong className="daftar-kpi-val tabular-nums">{countHigh}</strong>
+          </button>
+        </section>
+
+        {/* 2-COLUMN SPLIT WORKSPACE */}
+        <div className="split-workspace-grid">
+          {/* LEFT: ANTREAN PRIORITAS */}
+          <aside className="split-queue-panel sambang-card">
+            <div className="split-queue-head">
+              <div className="split-queue-title-row">
+                <h2>Antrean Prioritas</h2>
+                <span className="split-queue-count tabular-nums">{filteredList.length}</span>
+              </div>
+
+              <div className="filter-search-box sambang-field-wrap" style={{ height: '42px' }}>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="11" cy="11" r="8" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Filter kode tiket, klien, petugas..."
+                />
+              </div>
+
+              <div className="split-queue-selects">
+                <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
+                  <option value="">Semua Status</option>
+                  <option value="menunggu">Menunggu</option>
+                  <option value="dijadwalkan">Dijadwalkan</option>
+                  <option value="dalam_perjalanan">Dalam Perjalanan</option>
+                  <option value="tiba">Tiba di Lokasi</option>
+                  <option value="selesai">Selesai</option>
+                  <option value="gagal">Gagal</option>
+                </select>
+
+                <select value={filterPrioritas} onChange={(e) => setFilterPrioritas(e.target.value)}>
+                  <option value="">Semua Prioritas</option>
+                  <option value="Tinggi">Tinggi (≥ 70)</option>
+                  <option value="Sedang">Sedang (40–69)</option>
+                  <option value="Rendah">Rendah (&lt; 40)</option>
+                </select>
+
+                <select value={filterLayanan} onChange={(e) => setFilterLayanan(e.target.value)}>
+                  <option value="">Semua Layanan</option>
+                  {layananList.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.namaLayanan}
                     </option>
                   ))}
                 </select>
+
+                {isAdmin && (
+                  <select value={filterPetugas} onChange={(e) => setFilterPetugas(e.target.value)}>
+                    <option value="">Semua Petugas</option>
+                    {petugasList.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.user?.nama}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
-            )}
 
-            <div className="filter-select-wrap">
-              <select value={filterPrioritas} onChange={(e) => setFilterPrioritas(e.target.value)}>
-                <option value="">Prioritas</option>
-                <option value="Tinggi">Tinggi</option>
-                <option value="Sedang">Sedang</option>
-                <option value="Rendah">Rendah</option>
-              </select>
+              {(activeFilterCount > 0 || searchQuery) && (
+                <button type="button" onClick={handleResetFilters} className="filter-reset-btn">
+                  Reset Filter ({activeFilterCount + (searchQuery ? 1 : 0)})
+                </button>
+              )}
             </div>
 
-            <div className="filter-select-wrap">
-              <select value={filterLayanan} onChange={(e) => setFilterLayanan(e.target.value)}>
-                <option value="">Jenis Layanan</option>
-                {layananList.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.namaLayanan}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {activeFilterCount > 0 && (
-              <span className="active-filter-badge">{activeFilterCount} filter aktif</span>
-            )}
-
-            {(activeFilterCount > 0 || searchQuery) && (
-              <button type="button" onClick={handleResetFilters} className="filter-reset-btn">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2">
-                  <polyline points="1 4 1 10 7 10" />
-                  <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
-                </svg>
-                <span>Reset</span>
-              </button>
-            )}
-          </div>
-        </section>
-
-        {/* Table */}
-        <section className="sambang-table-wrap">
-          <table className="sambang-table">
-            <thead>
-              <tr>
-                <th>No</th>
-                <th>Kode Tiket</th>
-                <th>Nama Klien</th>
-                <th>Jenis Layanan</th>
-                <th>Petugas</th>
-                <th>Tanggal &amp; Waktu</th>
-                <th>Status</th>
-                <th>Prioritas</th>
-                <th>Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
+            <div className="split-queue-list">
               {loading ? (
-                <tr>
-                  <td colSpan="9" style={{ textAlign: 'center', padding: '32px' }}>
-                    Memuat data kunjungan...
-                  </td>
-                </tr>
+                <p className="split-empty-msg">Memuat data kunjungan...</p>
+              ) : filteredList.length === 0 ? (
+                <p className="split-empty-msg">Tidak ada kunjungan yang sesuai filter.</p>
               ) : (
                 filteredList.map((k, idx) => {
                   const prio = getPrioritasInfo(k)
+                  const isSel = activeDetail?.id === k.id
+                  const isHigh = prio.skor >= 70 && !['selesai', 'gagal'].includes(k.status)
                   return (
-                    <tr
+                    <button
                       key={k.id}
+                      type="button"
                       onClick={() => {
                         setLoadingRiwayat(true)
+                        setChecklistNotice('')
                         setSelectedDetail(k)
                       }}
-                      className="clickable-table-row"
+                      className={`queue-ticket-card ${isSel ? 'selected' : ''} ${isHigh ? 'high' : ''}`}
                     >
-                      <td>{idx + 1}</td>
-                      <td>
-                        <span className="table-ticket-code">{k.kodeTiket}</span>
-                      </td>
-                      <td>
-                        <strong>{k.klien?.nama || '-'}</strong>
-                      </td>
-                      <td>{k.jenisLayanan?.namaLayanan || '-'}</td>
-                      <td>{k.petugas?.user?.nama || 'Belum Ditugaskan'}</td>
-                      <td>
-                        {new Date(k.jadwalMulai).toLocaleDateString('id-ID', {
-                          day: 'numeric',
-                          month: 'short',
-                          year: 'numeric',
-                        })}
-                        <br />
-                        <span className="table-time-muted">
-                          {new Date(k.jadwalMulai).toLocaleTimeString('id-ID', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
+                      <div className="queue-card-top">
+                        <span className={`queue-rank-num font-mono ${isHigh ? 'high' : ''}`}>
+                          {String(idx + 1).padStart(2, '0')}
                         </span>
-                      </td>
-                      <td>
+                        <div className="queue-card-main">
+                          <div className="queue-card-meta">
+                            <span className="table-ticket-code">{k.kodeTiket}</span>
+                            <span className={`sambang-badge ${prio.cls}`}>
+                              {prio.label} · {prio.skorTeks}
+                            </span>
+                          </div>
+                          <strong className="queue-client-name">{k.klien?.nama || '-'}</strong>
+                          <span className="queue-service-line">
+                            {k.jenisLayanan?.namaLayanan || '-'} ·{' '}
+                            {new Date(k.jadwalMulai).toLocaleTimeString('id-ID', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="queue-card-bottom">
                         <span className={`sambang-badge badge-${k.status}`}>
                           {formatStatusLabel(k.status)}
                         </span>
-                      </td>
-                      <td>
-                        <span className={`sambang-badge ${prio.cls}`} title={`Skor prioritas: ${prio.skorTeks} / 100`}>
-                          {prio.label} · {prio.skorTeks}
+                        <span className="queue-officer-name">
+                          {k.petugas?.user?.nama || 'Belum ditugaskan'}
                         </span>
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setLoadingRiwayat(true)
-                            setSelectedDetail(k)
-                          }}
-                          className="table-action-dots"
-                          title="Detail Kunjungan"
-                          aria-label="Aksi"
-                        >
-                          ⋮
-                        </button>
-                      </td>
-                    </tr>
+                      </div>
+                    </button>
                   )
                 })
               )}
-              {!loading && filteredList.length === 0 && (
-                <tr>
-                  <td colSpan="9" style={{ textAlign: 'center', padding: '36px' }}>
-                    <p style={{ margin: 0, color: 'var(--sambang-muted)', fontSize: '13.5px' }}>
-                      Tidak ada data kunjungan yang sesuai kriteria pencarian.
-                    </p>
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </section>
+            </div>
+          </aside>
 
-        {/* ========================================================
-           DETAIL KUNJUNGAN — PANEL SAMPING (Drawer)
-           ======================================================== */}
-        {activeDetail && (
-          <div className="sambang-drawer-backdrop" onClick={tutupDrawer}>
-            <div className="sambang-drawer-panel" onClick={(e) => e.stopPropagation()}>
-              <div className="drawer-header">
-                <div className="drawer-header-left">
-                  <button
-                    type="button"
-                    onClick={tutupDrawer}
-                    className="drawer-back-btn"
-                  >
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2">
-                      <path d="M19 12H5m7 7-7-7 7-7" />
-                    </svg>
-                    <span>Daftar Kunjungan</span>
-                  </button>
-                  <h2 className="drawer-title">Detail Kunjungan</h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={tutupDrawer}
-                  className="sambang-btn-icon"
-                  aria-label="Tutup"
-                >
-                  ✕
-                </button>
+          {/* RIGHT: INSPECTOR PANEL */}
+          <section className="split-inspector-panel">
+            {!activeDetail ? (
+              <div className="sambang-card" style={{ padding: '48px 24px', textAlign: 'center' }}>
+                <p style={{ margin: 0, color: 'var(--sambang-muted)' }}>
+                  Pilih salah satu tiket kunjungan di sebelah kiri untuk melihat detail lengkap.
+                </p>
               </div>
-
-              <div className="drawer-body">
-                <div className="drawer-badges-row">
-                  <span className="drawer-ticket-code">{activeDetail.kodeTiket}</span>
-                  <span className={`sambang-badge badge-${activeDetail.status}`}>
-                    ● {formatStatusLabel(activeDetail.status)}
-                  </span>
-                  {selectedPrio && (
-                    <span className={`sambang-badge ${selectedPrio.cls}`}>
-                      ● Prioritas {selectedPrio.label} ({selectedPrio.skorTeks})
-                    </span>
-                  )}
-                </div>
-
-                {activeDetail.status === 'gagal' && (
-                  <div className="sambang-error">
-                    <strong>Alasan Kegagalan:</strong>{' '}
-                    {activeDetail.alasanGagal || 'Tidak ada keterangan alasan gagal.'}
-                  </div>
-                )}
-
-                <div className="drawer-client-card">
-                  <div className="drawer-avatar">
-                    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8">
-                      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-                      <circle cx="12" cy="7" r="4" />
-                    </svg>
-                  </div>
-                  <div className="drawer-client-info">
-                    <strong className="drawer-client-name">
-                      {activeDetail.klien?.nama || '-'}
-                    </strong>
-                    <span className="drawer-client-phone">
-                      {activeDetail.klien?.noTelepon || 'Nomor telepon belum tersedia'}
-                    </span>
-                    <span className="drawer-client-addr">
-                      {activeDetail.klien?.alamat || 'Alamat belum tersedia'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Action Buttons */}
-                <div className="drawer-actions-row">
-                  {activeDetail.klien?.noTelepon ? (
-                    <a
-                      href={`tel:${activeDetail.klien.noTelepon}`}
-                      className="sambang-btn sambang-btn-secondary sambang-btn-sm"
-                    >
-                      Hubungi Klien
-                    </a>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled
-                      className="sambang-btn sambang-btn-secondary sambang-btn-sm"
-                      style={{ opacity: 0.55, cursor: 'not-allowed' }}
-                    >
-                      Kontak Kosong
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => bukaModalStatus(activeDetail)}
-                    className="sambang-btn sambang-btn-primary sambang-btn-sm"
-                  >
-                    Update Status
-                  </button>
-                </div>
-
-                {/* Admin-only Actions: Edit / Reschedule & Hapus */}
-                {isAdmin && (
-                  <div className="drawer-admin-actions">
-                    <button
-                      type="button"
-                      onClick={() => bukaModalEdit(activeDetail)}
-                      className="sambang-btn sambang-btn-secondary sambang-btn-sm"
-                    >
-                      Edit / Reschedule
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleDeleteVisit}
-                      disabled={deletingVisit}
-                      className="sambang-btn sambang-btn-danger sambang-btn-sm"
-                    >
-                      {deletingVisit ? 'Menghapus...' : 'Hapus Kunjungan'}
-                    </button>
-                  </div>
-                )}
-
-                {/* Section: Informasi Kunjungan */}
-                <div className="drawer-section">
-                  <h3 className="drawer-section-title">Informasi Kunjungan</h3>
-                  <div className="drawer-info-list">
-                    <div className="drawer-info-item">
-                      <span className="info-icon">
-                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-                          <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                          <line x1="16" y1="2" x2="16" y2="6" />
-                          <line x1="8" y1="2" x2="8" y2="6" />
-                          <line x1="3" y1="10" x2="21" y2="10" />
-                        </svg>
-                      </span>
-                      <div className="info-text">
-                        <strong>
-                          {new Date(activeDetail.jadwalMulai).toLocaleDateString('id-ID', {
-                            day: 'numeric',
-                            month: 'long',
-                            year: 'numeric',
-                          })}
-                        </strong>
-                      </div>
-                    </div>
-
-                    <div className="drawer-info-item">
-                      <span className="info-icon">
-                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-                          <circle cx="12" cy="12" r="10" />
-                          <polyline points="12 6 12 12 16 14" />
-                        </svg>
-                      </span>
-                      <div className="info-text">
-                        <strong>
+            ) : (
+              <>
+                {/* 1. ROYAL NAVY HERO BANNER + MODEL B BREAKDOWN */}
+                <div className="inspector-navy-hero">
+                  <div className="inspector-hero-top">
+                    <div className="inspector-hero-identity">
+                      <div className="inspector-hero-badges">
+                        <span className="inspector-ticket-pill font-mono">{activeDetail.kodeTiket}</span>
+                        <span className="inspector-meta-pill">
+                          {activeDetail.jenisLayanan?.namaLayanan || '-'}
+                        </span>
+                        <span className="inspector-meta-pill font-mono">
                           {formatRentangJam(
                             activeDetail.jadwalMulai,
                             activeDetail.jenisLayanan?.estimasiDurasi
                           )}
-                        </strong>
-                        <span>Estimasi durasi: {activeDetail.jenisLayanan?.estimasiDurasi || 60} menit</span>
-                      </div>
-                    </div>
-
-                    <div className="drawer-info-item">
-                      <span className="info-icon">
-                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-                          <circle cx="12" cy="7" r="4" />
-                        </svg>
-                      </span>
-                      <div className="info-text">
-                        <strong>{activeDetail.petugas?.user?.nama || 'Belum Ditugaskan'}</strong>
-                        <span>Petugas</span>
-                      </div>
-                    </div>
-
-                    <div className="drawer-info-item">
-                      <span className="info-icon">
-                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-                          <polygon points="12 2 2 7 12 12 22 7 12 2" />
-                          <polyline points="2 17 12 22 22 17" />
-                        </svg>
-                      </span>
-                      <div className="info-text">
-                        <strong>{activeDetail.jenisLayanan?.namaLayanan || '-'}</strong>
-                        <span>
-                          Jenis Layanan
-                          {activeDetail.jenisLayanan?.kualifikasi?.namaKualifikasi
-                            ? ` · Kualifikasi: ${activeDetail.jenisLayanan.kualifikasi.namaKualifikasi}`
-                            : ''}
                         </span>
                       </div>
+                      <h2 className="inspector-client-title">{activeDetail.klien?.nama || '-'}</h2>
+                      <p className="inspector-client-addr">{activeDetail.klien?.alamat || 'Alamat belum tersedia'}</p>
                     </div>
 
-                    <div className="drawer-info-item">
-                      <span className="info-icon">
-                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                          <polyline points="14 2 14 8 20 8" />
-                          <line x1="16" y1="13" x2="8" y2="13" />
-                          <line x1="16" y1="17" x2="8" y2="17" />
-                        </svg>
-                      </span>
-                      <div className="info-text">
-                        <span className="info-catatan-label">Catatan</span>
-                        <p className="info-catatan-body">
-                          {activeDetail.catatan || 'Tidak ada catatan khusus.'}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Section: Data Tambahan Klien Lintas Sektor */}
-                {activeDetail.klien?.dataTambahan &&
-                  typeof activeDetail.klien.dataTambahan === 'object' &&
-                  Object.keys(activeDetail.klien.dataTambahan).length > 0 && (
-                    <div className="drawer-section">
-                      <h3 className="drawer-section-title">Data Tambahan Klien</h3>
-                      <div className="drawer-metadata-grid">
-                        {Object.entries(activeDetail.klien.dataTambahan).map(([key, val]) => (
-                          <div key={key} className="drawer-metadata-item">
-                            <span>{key}</span>
-                            <strong>{String(val)}</strong>
+                    {selectedPrio && (
+                      <div className={`inspector-score-box ${selectedPrio.skor >= 70 && !selectedDetailSkor?.historis ? 'crimson' : ''}`}>
+                        <div className="inspector-score-head">
+                          <div>
+                            <span className="inspector-score-label">Skor Model B</span>
+                            <span className="inspector-score-mode">
+                              {selectedDetailSkor?.historis ? 'Skor Historis' : 'Hitung Otomatis'}
+                            </span>
                           </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                {/* Section: Checklist Layanan Dinamis */}
-                {activeChecklistItems.length > 0 && (
-                  <div className="drawer-section">
-                    <div className="priority-breakdown-header">
-                      <h3 className="drawer-section-title">Checklist Layanan</h3>
-                      <span className="priority-mode-tag">
-                        {activeChecklistItems.filter((c) => c.selesai).length} / {activeChecklistItems.length} selesai
-                      </span>
-                    </div>
-
-                    <div className="drawer-checklist-card">
-                      {activeChecklistItems.map((item, idx) => (
-                        <label
-                          key={`${item.label}-${idx}`}
-                          className={`drawer-checklist-item ${item.selesai ? 'done' : ''}`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={Boolean(item.selesai)}
-                            onChange={() => handleToggleChecklistItem(idx)}
-                          />
-                          <span>{item.label}</span>
-                        </label>
-                      ))}
-
-                      <div className="drawer-checklist-footer">
-                        <button
-                          type="button"
-                          onClick={handleSimpanChecklist}
-                          disabled={savingChecklist}
-                          className="sambang-btn sambang-btn-primary sambang-btn-sm"
-                        >
-                          {savingChecklist ? 'Menyimpan...' : 'Simpan Checklist'}
-                        </button>
-                        {checklistNotice && (
-                          <span className="drawer-checklist-saved">{checklistNotice}</span>
+                          <strong className="inspector-score-val font-mono tabular-nums">{selectedPrio.skorTeks}</strong>
+                        </div>
+                        {selectedDetailSkor && (
+                          <div className="inspector-score-rows font-mono">
+                            <div>
+                              <span>Waktu ({Math.round((selectedDetailSkor.bobotWaktuEfektif || 0.5) * 80)}%)</span>
+                              <strong>{selectedDetailSkor.skorWaktu}</strong>
+                            </div>
+                            <div>
+                              <span>Lokasi ({Math.round((selectedDetailSkor.bobotLokasiEfektif || 0.5) * 80)}%)</span>
+                              <strong>
+                                {selectedDetailSkor.skorLokasi}
+                                {selectedDetailSkor.lokasiTersedia ? ` (${selectedDetailSkor.jarakKm} km)` : ''}
+                              </strong>
+                            </div>
+                            <div>
+                              <span>Urgensi (20%)</span>
+                              <strong>{selectedUrgensi?.label || 'Sedang'} · {selectedDetailSkor.skorUrgensi}</strong>
+                            </div>
+                          </div>
                         )}
                       </div>
-                    </div>
+                    )}
                   </div>
-                )}
 
-                {/* Section: Rincian Skor Prioritas */}
-                {selectedPrio && (
-                  <div className="drawer-section">
-                    <div className="priority-breakdown-header">
-                      <h3 className="drawer-section-title">Rincian Skor Prioritas</h3>
-                      <span className="priority-mode-tag">
-                        {selectedDetailSkor?.historis ? 'Skor Historis' : 'Hitung Otomatis'}
+                  {/* 5-Step Interactive Status Stepper */}
+                  <div className="inspector-stepper-wrap">
+                    <div className="inspector-stepper-head">
+                      <span>Progres Status</span>
+                      <span className={`sambang-badge badge-${activeDetail.status}`}>
+                        {formatStatusLabel(activeDetail.status)}
                       </span>
                     </div>
 
-                    <div className="priority-breakdown-card">
-                      <div className="priority-score-headline">
-                        <div>
-                          <span className="priority-score-caption">Skor Akhir (Skala 0–100)</span>
-                          <div className="priority-score-big">
-                            <strong>{selectedPrio.skorTeks}</strong>
-                            <span>/ 100</span>
-                          </div>
-                        </div>
-                        <span className={`sambang-badge ${selectedPrio.cls}`}>
-                          ● {selectedPrio.label}
-                        </span>
+                    <div className="inspector-stepper-grid">
+                      {normalFlow.map((st, idx) => {
+                        const isCur = activeDetail.status === st
+                        const isPassed = activeDetail.status !== 'gagal' && idx < activeStepIdx
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            disabled={updatingStatus}
+                            onClick={() => handleQuickStepStatus(activeDetail, st)}
+                            className={`inspector-step-btn ${isCur ? 'current' : ''} ${isPassed ? 'passed' : ''}`}
+                          >
+                            <span className="font-mono">0{idx + 1}</span>
+                            <strong>{formatStatusLabel(st)}</strong>
+                          </button>
+                        )
+                      })}
+                    </div>
+
+                    <div className="inspector-hero-actions">
+                      <div className="inspector-hero-actions-left">
+                        {activeNextStep ? (
+                          <button
+                            type="button"
+                            disabled={updatingStatus}
+                            onClick={() => handleQuickStepStatus(activeDetail, activeNextStep.next)}
+                            className="sambang-btn sambang-btn-sm inspector-btn-white"
+                          >
+                            {activeNextStep.label}
+                          </button>
+                        ) : (
+                          <span className="inspector-final-pill">
+                            Status Final ({formatStatusLabel(activeDetail.status)})
+                          </span>
+                        )}
+
+                        {!['selesai', 'gagal'].includes(activeDetail.status) && (
+                          <button
+                            type="button"
+                            onClick={() => handleQuickStepStatus(activeDetail, 'gagal')}
+                            className="sambang-btn sambang-btn-sm inspector-btn-danger"
+                          >
+                            Laporkan Gagal
+                          </button>
+                        )}
                       </div>
 
-                      {selectedDetailSkor && (
-                        <div className="priority-factor-list">
-                          <div className="priority-factor-row">
-                            <div className="priority-factor-meta">
-                              <strong>
-                                Faktor Waktu ({Math.round((selectedDetailSkor.bobotWaktuEfektif || 0.5) * 80)}%)
-                              </strong>
-                              <span>
-                                {formatSelisihWaktu(selectedDetailSkor.selisihJam)}
-                                {selectedDetailSkor.terlambat ? ' · Lewat jadwal' : ''}
-                              </span>
-                            </div>
-                            <span className="priority-factor-val">{selectedDetailSkor.skorWaktu}</span>
-                          </div>
-
-                          <div className="priority-factor-row">
-                            <div className="priority-factor-meta">
-                              <strong>
-                                Faktor Lokasi ({Math.round((selectedDetailSkor.bobotLokasiEfektif || 0.5) * 80)}%)
-                              </strong>
-                              <span>
-                                {selectedDetailSkor.lokasiTersedia
-                                  ? `${selectedDetailSkor.jarakKm} km (${
-                                      selectedDetailSkor.sumberLokasi === 'kunjungan_sebelumnya'
-                                        ? `dari tiket ${selectedDetailSkor.kunjunganReferensiKode || 'sebelumnya'}`
-                                        : 'dari posisi petugas'
-                                    })`
-                                  : 'Koordinat belum lengkap (netral 50)'}
-                              </span>
-                            </div>
-                            <span className="priority-factor-val">{selectedDetailSkor.skorLokasi}</span>
-                          </div>
-
-                          <div className="priority-factor-row">
-                            <div className="priority-factor-meta">
-                              <strong>Tingkat Urgensi Kasus (20%)</strong>
-                              <span>Kategori: {selectedUrgensi?.label || 'Sedang'}</span>
-                            </div>
-                            <span className="priority-factor-val">{selectedDetailSkor.skorUrgensi}</span>
-                          </div>
+                      {isAdmin && (
+                        <div className="inspector-hero-actions-right">
+                          <button
+                            type="button"
+                            onClick={() => bukaModalEdit(activeDetail)}
+                            className="sambang-btn sambang-btn-sm inspector-btn-ghost"
+                          >
+                            Edit / Reschedule
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleDeleteVisit}
+                            disabled={deletingVisit}
+                            className="sambang-btn sambang-btn-sm inspector-btn-ghost"
+                          >
+                            {deletingVisit ? 'Menghapus...' : 'Hapus'}
+                          </button>
                         </div>
                       )}
                     </div>
                   </div>
-                )}
+                </div>
 
-                {/* Section: Riwayat Aktivitas Kunjungan (kronologis dari database) */}
-                <div className="drawer-section">
-                  <h3 className="drawer-section-title">Riwayat Aktivitas</h3>
-                  {loadingRiwayat ? (
-                    <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--sambang-muted)' }}>
-                      Memuat riwayat aktivitas...
-                    </p>
-                  ) : riwayatList.length > 0 ? (
-                    <div className="drawer-timeline">
-                      {riwayatList.map((ev, idx) => {
-                        const style = getNotifikasiStyle(ev.jenisNotifikasi)
-                        return (
-                          <div key={ev.id}>
-                            <div className="drawer-timeline-step">
-                              <div className={`dt-circle ${style.dotCls}`} />
-                              <div className="dt-content">
-                                <strong>{ev.pesan}</strong>
-                                <span>
-                                  {style.label} · {formatTanggalJam(ev.createdAt)}
-                                </span>
-                              </div>
-                            </div>
-                            {idx < riwayatList.length - 1 && <div className="drawer-timeline-line" />}
-                          </div>
-                        )
-                      })}
+                {/* 2. ROUTE TELEMETRY & NAVIGATION CARD */}
+                <div className="sambang-card inspector-route-card">
+                  <div className="inspector-route-head">
+                    <h3>Telemetri Rute &amp; Navigasi</h3>
+                    <span className="inspector-route-pill font-mono">
+                      {selectedDetailSkor?.lokasiTersedia
+                        ? `${selectedDetailSkor.jarakKm} km · ${
+                            selectedDetailSkor.sumberLokasi === 'kunjungan_sebelumnya'
+                              ? `dari tiket ${selectedDetailSkor.kunjunganReferensiKode || 'sebelumnya'}`
+                              : 'dari posisi petugas'
+                          }`
+                        : 'Koordinat belum lengkap'}
+                    </span>
+                  </div>
+
+                  <div className="inspector-svg-map">
+                    <svg viewBox="0 0 560 116" fill="none" role="img" aria-label="Visualisasi rute petugas menuju lokasi klien">
+                      <path d="M0 29 H560 M0 58 H560 M0 87 H560" stroke="#E2E8F0" />
+                      <path d="M 55 78 Q 180 20, 295 60 T 500 40" stroke="#CBD5E1" strokeWidth="3" />
+                      <path
+                        d="M 55 78 Q 180 20, 295 60 T 500 40"
+                        stroke={activeDetail.status === 'gagal' ? '#EF4444' : '#102B57'}
+                        strokeWidth="2.5"
+                        strokeDasharray="6 6"
+                      />
+                      <circle cx="55" cy="78" r="6" fill="#102B57" stroke="#FFFFFF" strokeWidth="2" />
+                      <text x="28" y="102" fill="#475569" fontFamily="JetBrains Mono" fontSize="10" fontWeight="600">
+                        GPS PETUGAS
+                      </text>
+                      <circle
+                        cx={
+                          activeDetail.status === 'tiba' || activeDetail.status === 'selesai'
+                            ? 482
+                            : activeDetail.status === 'dalam_perjalanan'
+                              ? 295
+                              : 135
+                        }
+                        cy={
+                          activeDetail.status === 'tiba' || activeDetail.status === 'selesai'
+                            ? 44
+                            : activeDetail.status === 'dalam_perjalanan'
+                              ? 60
+                              : 56
+                        }
+                        r="11"
+                        fill="#102B57"
+                        fillOpacity="0.18"
+                      />
+                      <circle
+                        cx={
+                          activeDetail.status === 'tiba' || activeDetail.status === 'selesai'
+                            ? 482
+                            : activeDetail.status === 'dalam_perjalanan'
+                              ? 295
+                              : 135
+                        }
+                        cy={
+                          activeDetail.status === 'tiba' || activeDetail.status === 'selesai'
+                            ? 44
+                            : activeDetail.status === 'dalam_perjalanan'
+                              ? 60
+                              : 56
+                        }
+                        r="5.5"
+                        fill="#102B57"
+                        stroke="#FFFFFF"
+                        strokeWidth="2"
+                      />
+                      <text x="225" y="90" fill="#102B57" fontFamily="JetBrains Mono" fontSize="10" fontWeight="700">
+                        {(activeDetail.petugas?.user?.nama || 'BELUM DITUGASKAN').toUpperCase()}
+                      </text>
+                      <circle cx="500" cy="40" r="11" fill="#EF4444" fillOpacity="0.18" />
+                      <circle cx="500" cy="40" r="6" fill="#EF4444" stroke="#FFFFFF" strokeWidth="2" />
+                      <text x="415" y="68" fill="#DC2626" fontFamily="JetBrains Mono" fontSize="10" fontWeight="600">
+                        {activeDetail.klien?.latitude != null
+                          ? `${activeDetail.klien.latitude}, ${activeDetail.klien.longitude}`
+                          : 'LOKASI KLIEN'}
+                      </text>
+                    </svg>
+                  </div>
+
+                  <div className="inspector-route-footer">
+                    <div className="inspector-officer-info">
+                      <span>Petugas Ditugaskan</span>
+                      <strong>{activeDetail.petugas?.user?.nama || 'Belum Ditugaskan'}</strong>
                     </div>
-                  ) : (
-                    <div className="drawer-timeline">
-                      <div className="drawer-timeline-step">
-                        <div className="dt-circle teal" />
-                        <div className="dt-content">
-                          <strong>Tiket kunjungan dibuat ({activeDetail.kodeTiket})</strong>
-                          <span>{formatTanggalJam(activeDetail.createdAt)}</span>
+                    <div className="inspector-route-btns">
+                      {activeDetail.klien?.latitude != null && activeDetail.klien?.longitude != null && (
+                        <a
+                          href={`https://www.google.com/maps/dir/?api=1&destination=${activeDetail.klien.latitude},${activeDetail.klien.longitude}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="sambang-btn sambang-btn-primary sambang-btn-sm"
+                        >
+                          Buka Rute Maps
+                        </a>
+                      )}
+                      {activeDetail.klien?.noTelepon ? (
+                        <a
+                          href={`tel:${activeDetail.klien.noTelepon}`}
+                          className="sambang-btn sambang-btn-secondary sambang-btn-sm"
+                        >
+                          Hubungi Klien
+                        </a>
+                      ) : (
+                        <button type="button" disabled className="sambang-btn sambang-btn-secondary sambang-btn-sm" style={{ opacity: 0.55 }}>
+                          Kontak Kosong
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. FIELD DETAILS, DATA TAMBAHAN, CHECKLIST & RIWAYAT */}
+                <div className="sambang-card inspector-details-card">
+                  {activeDetail.status === 'gagal' && (
+                    <div className="sambang-error">
+                      <strong>Alasan Kegagalan:</strong>{' '}
+                      {activeDetail.alasanGagal || 'Tidak ada keterangan alasan gagal.'}
+                    </div>
+                  )}
+
+                  {activeDetail.klien?.dataTambahan &&
+                    typeof activeDetail.klien.dataTambahan === 'object' &&
+                    Object.keys(activeDetail.klien.dataTambahan).length > 0 && (
+                      <div className="drawer-section">
+                        <h3 className="drawer-section-title">Data Tambahan Klien</h3>
+                        <div className="drawer-metadata-grid">
+                          {Object.entries(activeDetail.klien.dataTambahan).map(([key, val]) => (
+                            <div key={key} className="drawer-metadata-item">
+                              <span>{key}</span>
+                              <strong>{String(val)}</strong>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                  {activeChecklistItems.length > 0 && (
+                    <div className="drawer-section">
+                      <div className="priority-breakdown-header">
+                        <h3 className="drawer-section-title">Checklist Layanan</h3>
+                        <span className="priority-mode-tag">
+                          {activeChecklistItems.filter((c) => c.selesai).length} / {activeChecklistItems.length} selesai
+                        </span>
+                      </div>
+
+                      <div className="drawer-checklist-card">
+                        {activeChecklistItems.map((item, idx) => (
+                          <label
+                            key={`${item.label}-${idx}`}
+                            className={`drawer-checklist-item ${item.selesai ? 'done' : ''}`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={Boolean(item.selesai)}
+                              onChange={() => handleToggleChecklistItem(idx)}
+                            />
+                            <span>{item.label}</span>
+                          </label>
+                        ))}
+
+                        <div className="drawer-checklist-footer">
+                          <button
+                            type="button"
+                            onClick={handleSimpanChecklist}
+                            disabled={savingChecklist}
+                            className="sambang-btn sambang-btn-primary sambang-btn-sm"
+                          >
+                            {savingChecklist ? 'Menyimpan...' : 'Simpan Checklist'}
+                          </button>
+                          {checklistNotice && (
+                            <span className="drawer-checklist-saved">{checklistNotice}</span>
+                          )}
                         </div>
                       </div>
                     </div>
                   )}
+
+                  <div className="drawer-section">
+                    <h3 className="drawer-section-title">Catatan Lapangan</h3>
+                    <p className="info-catatan-body" style={{ margin: 0 }}>
+                      {activeDetail.catatan || 'Tidak ada catatan khusus.'}
+                    </p>
+                  </div>
+
+                  <div className="drawer-section">
+                    <h3 className="drawer-section-title">Riwayat Aktivitas</h3>
+                    {loadingRiwayat ? (
+                      <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--sambang-muted)' }}>
+                        Memuat riwayat aktivitas...
+                      </p>
+                    ) : riwayatList.length > 0 ? (
+                      <div className="drawer-timeline">
+                        {riwayatList.map((ev, idx) => {
+                          const style = getNotifikasiStyle(ev.jenisNotifikasi)
+                          return (
+                            <div key={ev.id}>
+                              <div className="drawer-timeline-step">
+                                <div className={`dt-circle ${style.dotCls}`} />
+                                <div className="dt-content">
+                                  <strong>{ev.pesan}</strong>
+                                  <span>
+                                    {style.label} · {formatTanggalJam(ev.createdAt)}
+                                  </span>
+                                </div>
+                              </div>
+                              {idx < riwayatList.length - 1 && <div className="drawer-timeline-line" />}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    ) : (
+                      <div className="drawer-timeline">
+                        <div className="drawer-timeline-step">
+                          <div className="dt-circle teal" />
+                          <div className="dt-content">
+                            <strong>Tiket kunjungan dibuat ({activeDetail.kodeTiket})</strong>
+                            <span>{formatTanggalJam(activeDetail.createdAt)}</span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            </div>
-          </div>
-        )}
+              </>
+            )}
+          </section>
+        </div>
 
         {/* ========================================================
            MODAL BUAT KUNJUNGAN BARU (Admin Only)
@@ -1702,8 +1708,8 @@ function DaftarKunjungan() {
             </div>
           </div>
         )}
-      </main>
-    </div>
+      </div>
+    </AppLayout>
   )
 }
 

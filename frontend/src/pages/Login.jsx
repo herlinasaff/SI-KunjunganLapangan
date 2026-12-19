@@ -42,7 +42,7 @@ function Login() {
     <main className="login-page">
       {/* Left Section: Hero Branding & Benefits */}
       <section className="login-intro">
-        <header className="sambang-brand">
+        <header className="sambang-brand dark">
           <div className="sambang-logo-box">
             <SambangLogo />
           </div>
@@ -50,27 +50,27 @@ function Login() {
           <div className="sambang-brand-copy">
             <span className="sambang-brand-name">RuteKu</span>
             <span className="sambang-brand-tagline">
-              Sistem Layanan Antar Warga
+              Sistem Penjadwalan Kunjungan Lapangan
             </span>
           </div>
         </header>
 
         <div className="intro-content">
           <span className="intro-eyebrow">
-            PELAYANAN LEBIH DEKAT
+            LAYANAN KUNJUNGAN LAPANGAN
           </span>
 
           <h1>
-            Hadir untuk warga,
+            Kendali rute,
             <br />
-            <span>melayani dengan</span>
+            <span>prioritas tepat,</span>
             <br />
-            sepenuh hati.
+            layanan transparan.
           </h1>
 
           <p className="intro-description">
-            Kelola layanan kunjungan warga dengan lebih mudah,
-            teratur, dan transparan melalui satu sistem terpadu.
+            Kelola jadwal kunjungan lapangan, penugasan petugas, dan pemantauan progres
+            dalam satu sistem terpadu.
           </p>
 
           <div className="intro-benefits">
@@ -141,27 +141,44 @@ function Login() {
 
       {/* Right Section: Form Login */}
       <section className="login-form-panel">
-        <Link to="/cek-status" className="login-status-link">
-          Cek Status Kunjungan
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path
-              d="M5 12h14m-6-6 6 6-6 6"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </Link>
-
         <div className="login-card">
+          <div className="login-top-nav">
+            <Link to="/" className="login-back-link">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path
+                  d="M19 12H5m7 7-7-7 7-7"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              Kembali Halaman Utama
+            </Link>
+            <span className="login-heading-label">AKSES AKUN</span>
+          </div>
+
           <div className="login-heading">
-            <span className="login-heading-label">SELAMAT DATANG</span>
             <h2>Masuk ke RuteKu</h2>
-            <p>
-              Masuk menggunakan akun Admin atau Petugas
-              untuk melanjutkan.
-            </p>
+          </div>
+
+          {/* Blok Klien / Cek Status Tiket dipindah ke ATAS input login Admin/Petugas */}
+          <div className="login-client-banner">
+            <span className="login-client-eyebrow">KLIEN / PENERIMA LAYANAN?</span>
+            <Link to="/cek-status" className="login-client-btn">
+              <span className="login-client-btn-left">
+                <span className="login-client-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M2 9a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3 3 3 0 0 1-3 3H5a3 3 0 0 1-3-3z" />
+                    <path d="M2 15a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3 3 3 0 0 1-3 3H5a3 3 0 0 1-3-3z" />
+                  </svg>
+                </span>
+                <span>Cek Status Tiket (Tanpa Login)</span>
+              </span>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M7 17 17 7M8 7h9v9" />
+              </svg>
+            </Link>
           </div>
 
           <form onSubmit={handleLogin} className="login-form">
@@ -282,7 +299,7 @@ function Login() {
               className="login-submit"
               disabled={loading}
             >
-              {loading ? 'Memproses...' : 'Masuk ke Akun'}
+              {loading ? 'Memproses...' : 'Masuk'}
               {!loading && (
                 <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <path
@@ -296,18 +313,10 @@ function Login() {
               )}
             </button>
           </form>
-
-          <div className="login-help">
-            <span className="help-icon" aria-hidden="true">i</span>
-            <p>
-              Klien tidak perlu masuk. Gunakan kode tiket pada halaman{' '}
-              <Link to="/cek-status">Cek Status Kunjungan</Link>.
-            </p>
-          </div>
         </div>
 
         <footer className="form-footer">
-          Sistem Layanan Antar Warga
+          Sistem Penjadwalan Kunjungan Lapangan
         </footer>
       </section>
     </main>

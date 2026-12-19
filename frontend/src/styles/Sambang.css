@@ -6,12 +6,13 @@
 :root {
   /* 2. Warna (Design Tokens) */
   --sambang-navy: #102b57;
-  --sambang-blue: #2463d5;
-  --sambang-blue-dark: #194eae;
-  --sambang-blue-light: #edf4ff;
+  --sambang-navy-dark: #0d2347;
+  --sambang-blue: #102b57;
+  --sambang-blue-dark: #0d2347;
+  --sambang-blue-light: #eef3f9;
   --sambang-yellow: #f5c542;
   --sambang-text: #1b2b43;
-  --sambang-muted: #718096;
+  --sambang-muted: #64748b;
   --sambang-border: #dfe6ef;
   --sambang-white: #ffffff;
   --sambang-bg: #f8fafc;
@@ -33,8 +34,24 @@ body {
   color: var(--sambang-text);
   background: var(--sambang-bg);
   font-family: Inter, "Segoe UI", Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+:focus-visible {
+  outline: 2px solid var(--sambang-blue);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 /* ========================================================
@@ -575,7 +592,7 @@ body {
   border-radius: 12px;
 }
 
-.stat-icon-wrap.blue { background: #edf4ff; color: #2463d5; }
+.stat-icon-wrap.blue { background: #eef3f9; color: #102b57; }
 .stat-icon-wrap.orange { background: #fffbeb; color: #f59e0b; }
 .stat-icon-wrap.green { background: #ecfdf5; color: #10b981; }
 .stat-icon-wrap.red { background: #fef2f2; color: #ef4444; }
@@ -639,7 +656,7 @@ body {
   margin-bottom: 4px;
 }
 
-.menu-card-icon.blue { background: #edf4ff; color: #2463d5; }
+.menu-card-icon.blue { background: #eef3f9; color: #102b57; }
 .menu-card-icon.purple { background: #f1eaff; color: #7855c5; }
 .menu-card-icon.orange { background: #fffbeb; color: #f59e0b; }
 .menu-card-icon.teal { background: #ecfdf5; color: #0d9488; }

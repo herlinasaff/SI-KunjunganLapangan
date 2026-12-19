@@ -262,7 +262,7 @@
   margin-top: 2px;
 }
 
-.activity-icon-dot.blue { background: #edf4ff; color: #2463d5; }
+.activity-icon-dot.blue { background: #eef3f9; color: #102b57; }
 .activity-icon-dot.purple { background: #f5f3ff; color: #8b5cf6; }
 .activity-icon-dot.teal { background: #ecfdf5; color: #0d9488; }
 .activity-icon-dot.red { background: #fef2f2; color: #ef4444; }
@@ -336,4 +336,88 @@
   .stat-number {
     font-size: 22px;
   }
+}
+
+/* =========================================================
+   RUTEKU — Redesign Additions (Crimson KPI & Navy Spotlight)
+   ========================================================= */
+
+.dashboard-content-wrapper {
+  padding: 0;
+  max-width: none;
+}
+
+.stat-card-crimson {
+  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  color: #ffffff !important;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 12px 24px -12px rgba(239, 68, 68, 0.35);
+}
+
+.stat-card-crimson .stat-label {
+  color: #ffe4e6 !important;
+}
+
+.stat-card-crimson .stat-number {
+  color: #ffffff !important;
+}
+
+.navy-spotlight-card {
+  background: #102b57 !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 22px;
+  padding: 26px 28px;
+  box-shadow: 0 14px 28px -14px rgba(16, 43, 87, 0.32);
+}
+
+.featured-top-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.featured-eyebrow-pill {
+  display: inline-block;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: var(--sambang-yellow, #f5c542);
+  color: #102b57;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.navy-spotlight-card .featured-ticket-client,
+.navy-spotlight-card .featured-service-name {
+  color: #ffffff !important;
+}
+
+.navy-spotlight-card .featured-meta-item {
+  color: #dbeafe !important;
+}
+
+.featured-btn-white {
+  background: #ffffff !important;
+  color: #102b57 !important;
+  border: 0 !important;
+  font-weight: 700 !important;
+}
+
+.featured-btn-white:hover {
+  background: #edf4ff !important;
+}
+
+.featured-btn-ghost {
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.25) !important;
+}
+
+.featured-btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.24) !important;
 }

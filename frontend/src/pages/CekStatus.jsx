@@ -212,7 +212,7 @@ function CekStatus() {
 
             <div className="sambang-note status-info-note">
               <span className="sambang-note-icon">i</span>
-              <p>Kode tiket diberikan oleh admin atau petugas saat jadwal kunjungan Anda dibuat.</p>
+              <p>Kode tiket tertera pada pesan konfirmasi jadwal Anda.</p>
             </div>
 
             <div className="status-bottom-illustration">

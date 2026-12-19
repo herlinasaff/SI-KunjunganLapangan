@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import Navbar from '../components/Navbar'
-import SambangHousesIllustration from '../components/SambangHousesIllustration'
+import AppLayout from '../components/AppLayout'
 import { getAllKunjungan, updateStatusKunjungan } from '../services/kunjunganService'
 import { updateLokasiPetugasSaya } from '../services/masterDataService'
 import { getNotifikasi } from '../services/notifikasiService'
@@ -199,43 +198,30 @@ function Dashboard() {
   const nextVisitPrio = nextVisit ? getPrioritasInfo(nextVisit) : null
 
   return (
-    <div className="dashboard-page">
-      <Navbar />
-
-      <main className="dashboard-content-wrapper">
+    <AppLayout>
+      <div className="dashboard-content-wrapper">
         {/* Top Header & Greeting */}
         <section className="dashboard-hero-header">
           <div className="greeting-copy">
-            <h1 className="greeting-title">
-              Halo, {userName} <span className="wave-hand">👋</span>
-            </h1>
-            <p className="greeting-subtitle">
-              {isPetugas
-                ? 'Semangat! Berikut daftar tugas kunjungan berdasarkan urutan prioritas.'
-                : 'Semoga hari ini berjalan lancar. Berikut ringkasan kunjungan lapangan aktual.'}
-            </p>
+            <h1 className="greeting-title">Halo, {userName}</h1>
+            <p className="greeting-subtitle font-mono">{todayFormatted}</p>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            {isPetugas && (
+            {isPetugas ? (
               <button
                 type="button"
                 onClick={handleUpdateLokasiSaya}
                 disabled={updatingGps}
-                className="sambang-btn sambang-btn-secondary sambang-btn-sm"
+                className="sambang-btn sambang-btn-primary sambang-btn-sm"
               >
-                {updatingGps ? 'Memperbarui GPS...' : 'Perbarui Lokasi GPS'}
+                {updatingGps ? 'Memperbarui GPS...' : 'Perbarui Lokasi GPS Saya'}
               </button>
+            ) : (
+              <Link to="/kunjungan" state={{ openCreateModal: true }} className="sambang-btn sambang-btn-primary sambang-btn-sm">
+                + Kunjungan Baru
+              </Link>
             )}
-            <div className="dashboard-date-badge">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                <line x1="16" y1="2" x2="16" y2="6" />
-                <line x1="8" y1="2" x2="8" y2="6" />
-                <line x1="3" y1="10" x2="21" y2="10" />
-              </svg>
-              <span>{todayFormatted}</span>
-            </div>
           </div>
         </section>
 
@@ -308,123 +294,88 @@ function Dashboard() {
         ) : (
           <section className="dashboard-stats-grid">
             <div className="sambang-stat-card">
-              <div className="stat-icon-wrap blue">
-                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2">
-                  <circle cx="12" cy="12" r="10" />
-                  <polyline points="12 6 12 12 16 14" />
-                </svg>
-              </div>
               <div className="stat-copy">
                 <span className="stat-label">Menunggu / Dijadwalkan</span>
-                <span className="stat-number">{countMenunggu}</span>
-                <span className="stat-sub">
-                  <span style={{ color: '#2463d5' }}>●</span> Belum berangkat
-                </span>
+                <span className="stat-number tabular-nums">{countMenunggu}</span>
               </div>
             </div>
 
             <div className="sambang-stat-card">
-              <div className="stat-icon-wrap orange">
-                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2">
-                  <rect x="1" y="3" width="15" height="13" />
-                  <polygon points="16 8 20 8 23 11 23 16 16 16 16 8" />
-                  <circle cx="5.5" cy="18.5" r="2.5" />
-                  <circle cx="18.5" cy="18.5" r="2.5" />
-                </svg>
-              </div>
               <div className="stat-copy">
                 <span className="stat-label">Dalam Perjalanan / Tiba</span>
-                <span className="stat-number">{countDalamPerjalanan}</span>
-                <span className="stat-sub">
-                  <span style={{ color: '#f59e0b' }}>●</span> Sedang bertugas
-                </span>
+                <span className="stat-number tabular-nums" style={{ color: 'var(--sambang-blue)' }}>{countDalamPerjalanan}</span>
               </div>
             </div>
 
             <div className="sambang-stat-card">
-              <div className="stat-icon-wrap green">
-                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                  <polyline points="22 4 12 14.01 9 11.01" />
-                </svg>
-              </div>
               <div className="stat-copy">
                 <span className="stat-label">Selesai</span>
-                <span className="stat-number">{countSelesaiTotal}</span>
-                <span className="stat-sub">
-                  <span style={{ color: '#10b981' }}>●</span> {countSelesaiHariIni} selesai hari ini
-                </span>
+                <span className="stat-number tabular-nums" style={{ color: 'var(--sambang-green)' }}>{countSelesaiTotal}</span>
               </div>
             </div>
 
-            <div className="sambang-stat-card">
-              <div className="stat-icon-wrap red">
-                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                  <line x1="12" y1="9" x2="12" y2="13" />
-                  <line x1="12" y1="17" x2="12.01" y2="17" />
-                </svg>
-              </div>
+            <button
+              type="button"
+              onClick={() => navigate('/kunjungan', { state: { filterPrioritas: 'Tinggi' } })}
+              className="sambang-stat-card stat-card-crimson"
+            >
               <div className="stat-copy">
-                <span className="stat-label">Prioritas Tinggi</span>
-                <span className="stat-number">{countPrioritasTinggi}</span>
-                <span className="stat-sub">
-                  <span style={{ color: '#ef4444' }}>●</span> Skor aktif ≥ 70
-                </span>
+                <span className="stat-label">Prioritas Tinggi (≥ 70)</span>
+                <span className="stat-number tabular-nums">{countPrioritasTinggi}</span>
               </div>
-            </div>
+            </button>
           </section>
         )}
 
         {/* Petugas Featured Card: Kunjungan Berikutnya */}
         {isPetugas && nextVisit && (
-          <section className="dashboard-featured-visit sambang-card">
+          <section className="dashboard-featured-visit navy-spotlight-card">
             <div className="featured-visit-content">
-              <span className="featured-badge-title">Kunjungan Prioritas Berikutnya</span>
-              <div className="featured-client-row">
-                <strong className="featured-ticket-client">
-                  {nextVisit.kodeTiket} · {nextVisit.klien?.nama || '-'}
-                </strong>
+              <div className="featured-top-badges">
+                <span className="featured-badge-title">KUNJUNGAN PRIORITAS BERIKUTNYA</span>
+                {nextVisitPrio && (
+                  <span className={`sambang-badge ${nextVisitPrio.cls}`}>
+                    {nextVisitPrio.label} · {nextVisitPrio.skorTeks}
+                  </span>
+                )}
               </div>
+
+              <strong className="featured-ticket-client">
+                {nextVisit.kodeTiket} · {nextVisit.klien?.nama || '-'}
+              </strong>
 
               <div className="featured-service-row">
                 <span className="featured-service-name">
                   {nextVisit.jenisLayanan?.namaLayanan || '-'}
                 </span>
-                {nextVisitPrio && (
-                  <span className={`sambang-badge ${nextVisitPrio.cls}`}>
-                    ● Prioritas {nextVisitPrio.label} ({nextVisitPrio.skorTeks})
-                  </span>
-                )}
               </div>
 
               <div className="featured-meta-row">
                 <span className="featured-meta-item">
-                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2">
-                    <circle cx="12" cy="12" r="10" />
-                    <polyline points="12 6 12 12 16 14" />
-                  </svg>
                   {formatTanggalSingkat(nextVisit.jadwalMulai)} ·{' '}
                   {formatRentangJam(nextVisit.jadwalMulai, nextVisit.jenisLayanan?.estimasiDurasi)}
                 </span>
                 <span className="featured-meta-item">
-                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-                    <circle cx="12" cy="10" r="3" />
-                  </svg>
                   {nextVisit.klien?.alamat || 'Alamat belum tersedia'}
                 </span>
               </div>
 
               <div className="featured-action-buttons">
+                {nextVisit.klien?.latitude != null && nextVisit.klien?.longitude != null && (
+                  <a
+                    href={`https://www.google.com/maps/dir/?api=1&destination=${nextVisit.klien.latitude},${nextVisit.klien.longitude}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="sambang-btn sambang-btn-sm featured-btn-white"
+                  >
+                    Buka Rute Maps
+                  </a>
+                )}
                 {nextVisit.klien?.noTelepon && (
                   <a
                     href={`tel:${nextVisit.klien.noTelepon}`}
-                    className="sambang-btn sambang-btn-success sambang-btn-sm"
+                    className="sambang-btn sambang-btn-sm featured-btn-ghost"
                   >
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
-                    </svg>
                     <span>Hubungi Klien</span>
                   </a>
                 )}
@@ -432,83 +383,11 @@ function Dashboard() {
                 <button
                   type="button"
                   onClick={() => bukaModalStatus(nextVisit)}
-                  className="sambang-btn sambang-btn-primary sambang-btn-sm"
+                  className="sambang-btn sambang-btn-sm featured-btn-ghost"
                 >
                   Update Status
                 </button>
               </div>
-            </div>
-
-            <div className="featured-visit-ill">
-              <SambangHousesIllustration width={220} height={140} />
-            </div>
-          </section>
-        )}
-
-        {/* Menu Cepat (Quick Menu) for Admin */}
-        {!isPetugas && (
-          <section className="dashboard-section-block">
-            <h2 className="section-block-title">Menu Cepat</h2>
-            <div className="menu-cepat-grid">
-              <Link to="/klien" className="sambang-menu-card">
-                <div className="menu-card-icon blue">
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                    <circle cx="9" cy="7" r="4" />
-                    <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-                    <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-                  </svg>
-                </div>
-                <strong className="menu-card-title">Kelola Klien</strong>
-                <span className="menu-card-desc">Data klien &amp; kontak</span>
-              </Link>
-
-              <Link to="/kunjungan" className="sambang-menu-card">
-                <div className="menu-card-icon purple">
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2">
-                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                    <line x1="16" y1="2" x2="16" y2="6" />
-                    <line x1="8" y1="2" x2="8" y2="6" />
-                    <line x1="3" y1="10" x2="21" y2="10" />
-                  </svg>
-                </div>
-                <strong className="menu-card-title">Daftar Kunjungan</strong>
-                <span className="menu-card-desc">Lihat semua kunjungan</span>
-              </Link>
-
-              <Link to="/jenis-layanan" className="sambang-menu-card">
-                <div className="menu-card-icon orange">
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2">
-                    <polygon points="12 2 2 7 12 12 22 7 12 2" />
-                    <polyline points="2 17 12 22 22 17" />
-                    <polyline points="2 12 12 17 22 12" />
-                  </svg>
-                </div>
-                <strong className="menu-card-title">Jenis Layanan</strong>
-                <span className="menu-card-desc">Layanan yang tersedia</span>
-              </Link>
-
-              <Link to="/kualifikasi" className="sambang-menu-card">
-                <div className="menu-card-icon teal">
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                    <polyline points="22 4 12 14.01 9 11.01" />
-                  </svg>
-                </div>
-                <strong className="menu-card-title">Kualifikasi</strong>
-                <span className="menu-card-desc">Atur kualifikasi petugas</span>
-              </Link>
-
-              <Link to="/petugas" className="sambang-menu-card">
-                <div className="menu-card-icon pink">
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-                    <circle cx="12" cy="7" r="4" />
-                  </svg>
-                </div>
-                <strong className="menu-card-title">Kelola Petugas</strong>
-                <span className="menu-card-desc">Data petugas lapangan</span>
-              </Link>
             </div>
           </section>
         )}
@@ -636,10 +515,19 @@ function Dashboard() {
                       kunjunganRingkasan.map((k, idx) => {
                         const prio = getPrioritasInfo(k)
                         return (
-                          <tr key={k.id}>
-                            <td>{idx + 1}</td>
+                          <tr
+                            key={k.id}
+                            onClick={() => navigate('/kunjungan', { state: { openKunjunganId: k.id } })}
+                            style={{ cursor: 'pointer' }}
+                          >
+                            <td className="font-mono" style={{ fontWeight: 700, color: prio.skor >= 70 ? 'var(--sambang-red)' : 'var(--sambang-muted)' }}>
+                              {String(idx + 1).padStart(2, '0')}
+                            </td>
                             <td>
                               <strong>{k.klien?.nama || '-'}</strong>
+                              <span style={{ display: 'block', fontSize: '11px', color: 'var(--sambang-muted)' }} className="font-mono">
+                                {k.kodeTiket}
+                              </span>
                             </td>
                             <td>{k.jenisLayanan?.namaLayanan || '-'}</td>
                             <td>{formatTanggalJam(k.jadwalMulai)}</td>
@@ -834,8 +722,8 @@ function Dashboard() {
             </div>
           </div>
         )}
-      </main>
-    </div>
+      </div>
+    </AppLayout>
   )
 }
 
